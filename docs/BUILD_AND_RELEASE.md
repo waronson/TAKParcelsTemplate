@@ -1,0 +1,96 @@
+# Building, testing and releasing
+
+## What you need
+
+- Android Studio or the Android SDK command-line tools, plus JDK 17.
+- The **ATAK-CIV SDK** for each ATAK version your devices run, from
+  [tak.gov](https://tak.gov) (free account). Unzip it anywhere. It contains `main.jar`,
+  `mapping.txt`, `android_keystore`, `atak-gradle-takdev.jar` and a developer build of ATAK
+  (`atak.apk`).
+- A tak.gov account with access to the third-party plugin build pipeline, for releases.
+
+## Local setup
+
+```sh
+cp template.local.properties local.properties
+```
+
+Edit `local.properties`:
+
+```properties
+sdk.dir=/path/to/Android/sdk
+# Either build offline from the SDK…
+takdev.plugin=/path/to/ATAK-CIV-5.7.0.x-SDK/atak-gradle-takdev.jar
+sdk.path=/path/to/ATAK-CIV-5.7.0.x-SDK
+# …or resolve it from tak.gov's artifactory:
+# takrepo.url=https://artifacts.tak.gov/artifactory/maven
+# takrepo.user=<username>
+# takrepo.password=<password>
+```
+
+Then copy the SDK's `main.jar` to `app/libs/` and its `android_keystore` to `app/build/`.
+Neither is ever committed or zipped.
+
+## Development builds
+
+```sh
+./gradlew assembleCivDebug                  # ATAK target from app/build.gradle (5.7.0)
+./gradlew -Patak=5.6.0 assembleCivDebug     # another target: use that SDK's main.jar
+adb install -r app/build/outputs/apk/civ/debug/*.apk
+```
+
+**A locally built plugin loads only in the developer ATAK** that comes with the SDK
+(`atak.apk`). Play Store and official ATAK builds refuse plugins not signed by tak.gov.
+Install the SDK's `atak.apk` on a test phone, install your plugin, then in ATAK open
+*Settings → Tool Preferences → Plugins* (or the Plugins tool), tap *Sync*, then load it.
+
+Before every submission, also build `assembleCivRelease` locally. Debug builds skip
+ProGuard/R8, so release-only failures stay hidden until tak.gov rejects the zip.
+
+## Test checklist
+
+- Load parcels in a dense area (more parcels than one request returns → "zoom in" warning).
+- Tap inside a parcel → card. Tap Pan To, Back, Share (to another device or a data package).
+- Search by owner surname, by street, by parcel id.
+- Enrichment sections appear (if configured). The record link opens (if configured).
+- Offline: put the `.sqlite` in `atak/tools/parcels/`, enable airplane mode, load + search.
+- Plugin reload, ATAK background/foreground, rotate, switch base map.
+
+## Offline data on devices
+
+```sh
+python3 tools/import_parcels.py --config regions/<id>.json <your data> -o <id>.sqlite
+adb push <id>.sqlite /sdcard/atak/tools/parcels/<id>.sqlite
+```
+
+For a fleet, push the file with your MDM (Knox, Intune…) to the same path, or ship it
+in a data package. Re-run the importer when your parcel data is refreshed; no plugin
+rebuild is needed. The file holds owner names and addresses, so handle it like the
+source data.
+
+## Releases (tak.gov)
+
+Only tak.gov can sign a plugin that loads on official ATAK. It builds from a source zip:
+
+```sh
+tools/make_takgov_zip.sh . --atak 5.7.0 --verify-build /path/to/ATAK-CIV-5.7.0.x-SDK
+tools/make_takgov_zip.sh . --atak 5.6.0 --verify-build /path/to/ATAK-CIV-5.6.0.x-SDK
+```
+
+Each run writes `../<Plugin>-takgov/ATAK<ver>/<Plugin>.zip` (about 100-300 KB), runs the
+six packaging checks, and with `--verify-build` builds `assembleCivRelease` from a clean
+extract of the zip and prints the APK's versionCode. Upload each zip to tak.gov's
+third-party plugin pipeline for its ATAK version.
+
+Upload, then read tak.gov's Fortify and Dependency-Check reports before you hand out the
+signed APK.
+
+### Versions and MDM (Knox, Intune…)
+
+- `PLUGIN_VERSION` in `app/build.gradle` is the release number. Bump it only for real
+  changes. A rebuild for another ATAK version keeps it.
+- `versionCode` comes from `PLUGIN_VERSION` **and** the ATAK target (1.2.0 on 5.7.0 →
+  `102005070`), never from git. tak.gov builds from a git-less zip, where git-based codes
+  collapse to 1 and MDMs refuse the "upgrade".
+- Never replace an APK under a release that has already gone out. A new build is a new
+  version.

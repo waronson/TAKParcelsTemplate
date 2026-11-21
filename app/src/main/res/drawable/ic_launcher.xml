@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher icon: matches the toolbar glyph (buildToolbarIcon) — a property-plot boundary
+     with an interior lot-division line and a center dot. 256x256 viewport mirrors the code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+
+    <!-- Dark background plate -->
+    <path
+        android:fillColor="#1A1A2E"
+        android:pathData="M0,0h256v256h-256z" />
+
+    <!-- Outer plot boundary (yellow stroke) -->
+    <path
+        android:strokeColor="#DFB228"
+        android:strokeWidth="16"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M40,60 L200,40 L220,200 L60,220 Z" />
+
+    <!-- Interior lot-division line -->
+    <path
+        android:strokeColor="#DFB228"
+        android:strokeWidth="16"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M130,50 L145,210" />
+
+    <!-- Center dot -->
+    <path
+        android:fillColor="#DFB228"
+        android:pathData="M128,128 m-20,0 a20,20 0,1 1,40 0 a20,20 0,1 1,-40 0" />
+
+</vector>

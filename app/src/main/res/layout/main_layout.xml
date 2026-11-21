@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:fadeScrollbars="false"
+    android:background="@color/darker_gray"
+    android:layout_marginLeft="3dp"
+    android:layout_marginRight="3dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <!-- Header -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textColor="@color/heading_yellow"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="2dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:id="@+id/txt_subtitle"
+            android:text=""
+            android:textColor="@color/white"
+            android:textSize="13sp"
+            android:layout_marginBottom="8dp" />
+
+        <!-- Search -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="10dp">
+
+            <EditText
+                android:id="@+id/edit_search"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="Search owner, address, or SBL"
+                android:textColorHint="#888888"
+                android:textColor="@color/white"
+                android:textSize="14sp"
+                android:inputType="text"
+                android:imeOptions="actionSearch"
+                android:singleLine="true"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:cursorVisible="true"
+                android:textSelectHandle="@drawable/search_text_handle"
+                android:textSelectHandleLeft="@drawable/search_text_handle"
+                android:textSelectHandleRight="@drawable/search_text_handle"
+                android:background="#22FFFFFF"
+                android:padding="8dp"
+                android:layout_marginRight="4dp" />
+
+            <Button
+                android:id="@+id/btn_search"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Search"
+                android:textAllCaps="false"
+                style="@style/darkButton" />
+        </LinearLayout>
+
+        <!-- Status -->
+        <TextView
+            android:id="@+id/txt_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textColor="#AAAAAA"
+            android:textSize="13sp"
+            android:background="#1AFFFFFF"
+            android:padding="10dp"
+            android:layout_marginBottom="10dp" />
+
+        <!-- Buttons -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="12dp">
+
+            <Button
+                android:id="@+id/btn_load"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/btn_load"
+                android:textAllCaps="false"
+                style="@style/darkButton"
+                android:layout_marginRight="4dp" />
+
+            <Button
+                android:id="@+id/btn_clear"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/btn_clear"
+                android:textAllCaps="false"
+                style="@style/darkButton"
+                android:layout_marginLeft="4dp" />
+        </LinearLayout>
+
+        <!-- Section header -->
+        <TextView
+            android:id="@+id/txt_section_header"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Parcels in View"
+            android:textColor="@color/heading_yellow"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="6dp" />
+
+        <!-- Parcel list (rows added dynamically) -->
+        <LinearLayout
+            android:id="@+id/layout_parcel_list"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
+    </LinearLayout>
+</ScrollView>

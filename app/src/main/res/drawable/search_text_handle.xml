@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Minimal non-null insertion/selection handle so the framework's Editor never NPEs on a
+     theme that lacks android:textSelectHandle (ATAK plugin theme is Theme.Holo-based). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <size android:width="20dp" android:height="20dp" />
+    <solid android:color="#FFDFB228" />
+</shape>
