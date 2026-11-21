@@ -9,6 +9,10 @@ the data source, which attribute holds what, labels, code lookups, and optional 
 layers such as E-911 address points. A worked example for Sullivan County, NY is in
 [`regions/sullivan-ny.json`](regions/sullivan-ny.json).
 
+![Parcel details card next to a highlighted parcel on the map](docs/screenshots/parcel-card-demo.jpg)
+
+*Illustration with demo data: the parcel, owner and imagery are not a real place or person.*
+
 ## Data you can use
 
 - **A public ArcGIS layer** (ArcGIS Server, Enterprise or ArcGIS Online), read live.
