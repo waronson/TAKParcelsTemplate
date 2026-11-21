@@ -9,9 +9,11 @@ the data source, which attribute holds what, labels, code lookups, and optional 
 layers such as E-911 address points. A worked example for Sullivan County, NY is in
 [`regions/sullivan-ny.json`](regions/sullivan-ny.json).
 
-![Parcel details card next to a highlighted parcel on the map](docs/screenshots/parcel-card-demo.jpg)
+| Parcel details | Search |
+|---|---|
+| ![Parcel details card next to a highlighted parcel on the map](docs/screenshots/parcel-card-demo.jpg) | ![Search results listing demo parcels, with one parcel outlined on the map](docs/screenshots/search-demo.jpg) |
 
-*Illustration with demo data: the parcel, owner and imagery are not a real place or person.*
+*Illustrations with demo data: the parcels, owners and imagery are not a real place or person.*
 
 ## Data you can use
 
