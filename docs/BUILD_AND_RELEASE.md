@@ -49,7 +49,8 @@ ProGuard/R8, so release-only failures stay hidden until tak.gov rejects the zip.
 
 ## Test checklist
 
-- Load parcels in a dense area (more parcels than one request returns → "zoom in" warning).
+- Live: load parcels in a dense area (more parcels than one request returns → "zoom in" warning).
+- Offline: load a wide view (no cap, so every parcel in view loads); check the map stays responsive.
 - Tap inside a parcel → card. Tap Pan To, Back, Share (to another device or a data package).
 - Search by owner surname, by street, by parcel id.
 - Enrichment sections appear (if configured). The record link opens (if configured).

@@ -28,7 +28,6 @@ public class SqliteParcelSource implements ParcelSource {
 
     private static final String TAG = "SqliteParcelSource";
     public static final String DIR = "tools/parcels";
-    private static final int MAX_RECORDS = 2000;
     private static final int SEARCH_FETCH = 1000;
 
     private final RegionConfig cfg;
@@ -87,16 +86,10 @@ public class SqliteParcelSource implements ParcelSource {
         String[] args = {
                 d(west - maxDx), d(east + maxDx), d(south - maxDy), d(north + maxDy),
                 d(west), d(east), d(south), d(north)};
-        int total;
-        Cursor c = db.rawQuery("SELECT COUNT(*) FROM parcels WHERE " + where, args);
-        try {
-            total = c.moveToFirst() ? c.getInt(0) : -1;
-        } finally {
-            c.close();
-        }
-        List<ParcelRecord> out = rows("SELECT attrs, rings FROM parcels WHERE " + where
-                + " LIMIT " + MAX_RECORDS, args);
-        return new Result(out, total);
+        // No row cap: the offline file returns every parcel in view (the live source pages
+        // by maxRecords instead). Never truncated, so no separate COUNT(*) is needed.
+        List<ParcelRecord> out = rows("SELECT attrs, rings FROM parcels WHERE " + where, args);
+        return new Result(out, out.size());
     }
 
     @Override

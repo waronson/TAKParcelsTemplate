@@ -72,7 +72,7 @@ The Java code never mentions a county, a field name or a URL.
 - `arcgis.where`: optional filter for statewide or multi-county layers.
 - `arcgis.maxRecords`: parcels per map-view load (lowered automatically to the server's `maxRecordCount`).
 - `arcgis.discovery`: optional. For regions that publish a new service each year. The plugin lists `folderUrl`, picks the service whose name matches `servicePattern` with the highest number in its `(\d+)` group, and switches to it if it's public. `{1}` in `versionLabel` is that number, shown in the status line.
-- `sqlite.file`: file name the plugin looks for in `atak/tools/parcels/` on the device. Default `<id>.sqlite`. Build it with `tools/import_parcels.py`.
+- `sqlite.file`: file name the plugin looks for in `atak/tools/parcels/` on the device. Default `<id>.sqlite`. Build it with `tools/import_parcels.py`. The offline file has no per-load cap: "Load Parcels in View" draws every parcel in the view, so zoom in before loading in dense areas.
 
 ## fields
 
