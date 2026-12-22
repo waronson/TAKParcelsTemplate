@@ -30,6 +30,7 @@ public class ParcelRecord {
     public final String recordUrl;        // county record link, or null
     public final JSONObject attributes;
     private final List<double[]> ring;
+    private final String shapeHash;
 
     public ParcelRecord(String id, String zone, String owner, String siteAddress,
                         String mailAddress, String mailCityStateZip, double acres,
@@ -54,15 +55,35 @@ public class ParcelRecord {
         this.recordUrl = recordUrl;
         this.attributes = attributes;
         this.ring = ring;
+        this.shapeHash = hash(ring);
     }
 
     public List<double[]> getRing() { return ring; }
 
-    /** Stable key for map items and lookups: zone + id, whitespace stripped. */
+    /** Stable key for a parcel: zone + id with whitespace stripped, or its shape if it has no id. */
     public String key() {
         String base = (zone != null ? zone + "_" : "") + (id != null ? id : "");
         base = base.replaceAll("[^A-Za-z0-9_.-]+", "");
-        return base.isEmpty() ? Integer.toHexString(System.identityHashCode(this)) : base;
+        return id == null || base.isEmpty() ? base + "shape" + shapeHash : base;
+    }
+
+    /**
+     * Key for one drawn outline. Some layers store a parcel as several features with the same id;
+     * the shape tells them apart, and it is the same each time the feature is loaded.
+     */
+    public String mapKey() {
+        return key() + "~" + shapeHash;
+    }
+
+    private static String hash(List<double[]> ring) {
+        long h = 17;
+        if (ring != null) {
+            for (double[] c : ring) {
+                h = h * 31 + Double.doubleToLongBits(c[0]);
+                h = h * 31 + Double.doubleToLongBits(c[1]);
+            }
+        }
+        return Long.toHexString(h);
     }
 
     /** Bounding box as [minLat, minLng, maxLat, maxLng], or null if no geometry. */

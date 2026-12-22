@@ -20,6 +20,9 @@
       "file": "sullivan-ny.sqlite"
     }
   },
+  "layer": {
+    "minScale": 10000
+  },
   "fields": {
     "id": [
       "print_key",

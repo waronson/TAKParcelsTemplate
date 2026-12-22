@@ -35,6 +35,7 @@ The Java code never mentions a county, a field name or a URL.
 | `shortName` | no | Used in messages ("Pan to Orange County…") and the map group name. Defaults to `name`. |
 | `subtitle` | no | Line under the plugin title. |
 | `source` | yes | Where parcels come from (below). |
+| `layer` | no | When the parcel layer shows (below). |
 | `fields` | yes | Which attribute holds each piece of parcel data (below). |
 | `labels` | no | Display labels for logical fields. |
 | `municipalitySuffix` | no | Appended to the municipality, e.g. `", NY"`. |
@@ -72,7 +73,32 @@ The Java code never mentions a county, a field name or a URL.
 - `arcgis.where`: optional filter for statewide or multi-county layers.
 - `arcgis.maxRecords`: parcels per map-view load (lowered automatically to the server's `maxRecordCount`).
 - `arcgis.discovery`: optional. For regions that publish a new service each year. The plugin lists `folderUrl`, picks the service whose name matches `servicePattern` with the highest number in its `(\d+)` group, and switches to it if it's public. `{1}` in `versionLabel` is that number, shown in the status line.
-- `sqlite.file`: file name the plugin looks for in `atak/tools/parcels/` on the device. Default `<id>.sqlite`. Build it with `tools/import_parcels.py`. The offline file has no per-load cap: "Load Parcels in View" draws every parcel in the view, so zoom in before loading in dense areas.
+- `sqlite.file`: file name the plugin looks for in `atak/tools/parcels/` on the device. Default `<id>.sqlite`. Build it with `tools/import_parcels.py`. The offline file has no per-load cap: every parcel in view is drawn, so `layer.minScale` is what limits how many that is.
+
+## layer
+
+```json
+"layer": { "minScale": 10000 }
+```
+
+The plugin adds one row, "*shortName* Parcels", to ATAK's Overlay Manager. While it is
+switched on, parcels show whenever the map is zoomed in past `1:minScale`, and load as the map
+moves. Zoomed out further, or switched off, nothing is drawn or queried.
+
+- `minScale`: whole number from 500 to 50000. Default `10000` (1:10,000). A bigger number
+  shows parcels from further out, and loads many more of them: the count grows with the square.
+
+| `minScale` | Quarter-acre lot on screen | Parcels in view, phone | 10" tablet |
+|---|---|---|---|
+| 5000 | 6 mm | ~180 | ~500 |
+| 10000 | 3 mm | ~730 | ~2,000 |
+| 25000 | 1.3 mm | ~4,500 | ~12,800 |
+
+Those are estimates for a built-up area. Regions with mostly large rural parcels can use
+25000. Owner names show at half the number (1:5,000 by default), where they have room.
+
+Users can change the threshold on their own device in the plugin pane ("Use current zoom",
+"Reset").
 
 ## fields
 

@@ -44,7 +44,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:hint="Search owner, address, or SBL"
+                android:hint="Search owner, address, or parcel number"
                 android:textColorHint="#888888"
                 android:textColor="@color/white"
                 android:textSize="14sp"
@@ -59,6 +59,17 @@
                 android:textSelectHandleRight="@drawable/search_text_handle"
                 android:background="#22FFFFFF"
                 android:padding="8dp"
+                android:layout_marginRight="4dp" />
+
+            <!-- Shown only when there is something to clear -->
+            <Button
+                android:id="@+id/btn_clear_search"
+                android:layout_width="44dp"
+                android:layout_height="wrap_content"
+                android:text="✕"
+                android:contentDescription="@string/clear_search"
+                style="@style/darkButton"
+                android:visibility="gone"
                 android:layout_marginRight="4dp" />
 
             <Button
@@ -82,7 +93,34 @@
             android:padding="10dp"
             android:layout_marginBottom="10dp" />
 
-        <!-- Buttons -->
+        <!-- Parcel layer: status and zoom threshold. It is switched on in Overlay Manager. -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/layer_heading"
+            android:textColor="@color/heading_yellow"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="4dp" />
+
+        <TextView
+            android:id="@+id/txt_layer_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textColor="#AAAAAA"
+            android:textSize="13sp"
+            android:layout_marginBottom="6dp" />
+
+        <TextView
+            android:id="@+id/txt_threshold"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textColor="@color/white"
+            android:textSize="14sp"
+            android:layout_marginBottom="4dp" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -90,24 +128,23 @@
             android:layout_marginBottom="12dp">
 
             <Button
-                android:id="@+id/btn_load"
-                android:layout_width="0dp"
+                android:id="@+id/btn_threshold_set"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/btn_load"
+                android:text="@string/threshold_set"
                 android:textAllCaps="false"
                 style="@style/darkButton"
                 android:layout_marginRight="4dp" />
 
+            <!-- Shown only when this device overrides the region's default -->
             <Button
-                android:id="@+id/btn_clear"
-                android:layout_width="0dp"
+                android:id="@+id/btn_threshold_reset"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/btn_clear"
+                android:text="@string/threshold_reset"
                 android:textAllCaps="false"
                 style="@style/darkButton"
-                android:layout_marginLeft="4dp" />
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- Section header -->
@@ -115,13 +152,14 @@
             android:id="@+id/txt_section_header"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Parcels in View"
+            android:text=""
+            android:visibility="gone"
             android:textColor="@color/heading_yellow"
             android:textSize="16sp"
             android:textStyle="bold"
             android:layout_marginBottom="6dp" />
 
-        <!-- Parcel list (rows added dynamically) -->
+        <!-- Search results (rows added dynamically) -->
         <LinearLayout
             android:id="@+id/layout_parcel_list"
             android:layout_width="match_parent"

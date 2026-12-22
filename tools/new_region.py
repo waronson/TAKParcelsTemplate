@@ -29,6 +29,7 @@ TEMPLATE_PKG = "com.takparcels.plugin"
 UA = "TAKParcels-check/1.0"
 LOGICAL = ["id", "zone", "owner", "siteAddress", "mailAddress", "mailCity", "mailZip", "acres",
            "assessedValue", "marketValue", "landUse", "school", "municipality"]
+LAYER_SCALE = (500, 50000)   # allowed layer.minScale, as in RegionConfig.java
 # Files/dirs copied into a generated project (the tak.gov zip set plus tools/docs/regions).
 COPY = [
     "app/build.gradle", "app/proguard-gradle.txt", "app/proguard-gradle-repackage.txt",
@@ -142,6 +143,17 @@ def check(path, data=None, offline=False):
             err(f"discovery.servicePattern is not a valid regex: {e}")
         if "/rest/services" not in disc.get("folderUrl", ""):
             err("discovery.folderUrl must be an ArcGIS REST folder URL (…/rest/services/<folder>)")
+
+    layer = cfg.get("layer", {})
+    if not isinstance(layer, dict):
+        err('layer must be an object, e.g. {"minScale": 10000}')
+        layer = {}
+    for k in layer:
+        if k != "minScale":
+            warn(f"layer.{k} is not used (known: minScale)")
+    scale = layer.get("minScale", 10000)
+    if type(scale) is not int or not LAYER_SCALE[0] <= scale <= LAYER_SCALE[1]:
+        err("layer.minScale must be a whole number from {} to {} (10000 means 1:10,000)".format(*LAYER_SCALE))
 
     needed = set()
     for k in LOGICAL:
@@ -319,6 +331,7 @@ def generate(cfg_path, cfg, a):
                 f"from the public ArcGIS layer {ag.get('url')}.",
     }.get(stype, "")
     readme = (readme.replace("{{APP_NAME}}", app_name).replace("{{REGION}}", cfg["name"])
+              .replace("{{MIN_SCALE}}", f"{(cfg.get('layer') or {}).get('minScale', 10000):,}")
               .replace("{{DATA_SOURCE}}", data_line)
               .replace("{{PORTS}}", ("Outbound HTTPS (443) to " + ", ".join(hosts) + ".")
                        if hosts else "None; all data is on the device.")

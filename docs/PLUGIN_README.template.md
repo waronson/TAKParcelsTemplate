@@ -4,12 +4,14 @@
 _________________________________________________________________
 PURPOSE AND CAPABILITIES
 
-{{APP_NAME}} displays {{REGION}} property parcels on the ATAK map. For the current map
-view it draws parcel boundary lines and a labeled center dot for each parcel. Tapping
-anywhere inside a parcel opens its details (owner, property location, mailing address,
-acreage, assessed and market value, land use and parcel number, as available in the
-region's data). A region-wide search finds parcels by owner name, address or parcel
-number, best matches first, and "Pan To" re-centers the map on the selected parcel.
+{{APP_NAME}} adds a layer of {{REGION}} property parcels to the ATAK map: parcel boundary
+lines and a center dot for each parcel, with the owner's name when zoomed in closer. The
+layer is switched on and off in Overlay Manager. Parcels show when the map is zoomed in
+past 1:{{MIN_SCALE}}, which can be changed in the plugin pane. Tapping anywhere inside a
+parcel opens its details (owner, property location, mailing address, acreage, assessed and
+market value, land use and parcel number, as available in the region's data). A
+region-wide search finds parcels by owner name, address or parcel number, best matches
+first, and goes to the selected parcel.
 
 Parcels can be shared to other TAK users through ATAK's send dialog (direct to a contact
 or server, or as a data package). A shared parcel travels as a standard marker plus
@@ -73,5 +75,6 @@ DEVELOPER NOTES
 - License: GPL-3.0 with a section 7 additional permission for the TAK Software (see
   LICENSE and NOTICE.md); SDK-template-derived files remain under the TAK Software License
   Agreement.
-- Only the current map view is queried; when a view holds more parcels than the per-request
-  cap, the plugin draws the first batch and asks the user to zoom in.
+- While the layer is on and zoomed in, the area around the current map view is queried each
+  time the map comes to rest. When a live view holds more parcels than the per-request cap,
+  the plugin draws the first batch and asks the user to zoom in. Offline data has no cap.

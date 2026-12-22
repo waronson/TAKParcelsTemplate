@@ -48,6 +48,13 @@ public final class RegionConfig {
     public final String versionLabel;        // e.g. "{1} roll"
     public final String sqliteFile;          // file name under atak/tools/parcels/
 
+    // ---- map layer ----
+    /** Allowed range for the layer threshold, as scale denominators. */
+    public static final int MIN_LAYER_SCALE = 500, MAX_LAYER_SCALE = 50000;
+    /** 1:10,000: a quarter-acre lot is about 3 mm wide, and a phone shows several hundred. */
+    public static final int DEFAULT_LAYER_SCALE = 10000;
+    public final int layerMinScale;          // parcels show when zoomed in past 1:layerMinScale
+
     // ---- fields / display ----
     private final Map<String, List<String>> fields = new LinkedHashMap<>();
     private final Map<String, String> labels = new LinkedHashMap<>();
@@ -124,6 +131,10 @@ public final class RegionConfig {
         discoveryLayer = disc != null ? disc.optInt("layer", 0) : 0;
         versionLabel = ag != null ? opt(ag, "versionLabel") : null;
         sqliteFile = sq != null ? sq.optString("file", id + ".sqlite") : id + ".sqlite";
+
+        JSONObject layer = o.optJSONObject("layer");
+        layerMinScale = clampScale(layer != null
+                ? layer.optInt("minScale", DEFAULT_LAYER_SCALE) : DEFAULT_LAYER_SCALE);
 
         JSONObject f = o.optJSONObject("fields");
         if (f != null) {
@@ -353,6 +364,10 @@ public final class RegionConfig {
     }
 
     // ---- helpers -----------------------------------------------------------------------------
+
+    public static int clampScale(int denominator) {
+        return Math.max(MIN_LAYER_SCALE, Math.min(MAX_LAYER_SCALE, denominator));
+    }
 
     private static List<FieldSpec> specs(JSONArray a) {
         List<FieldSpec> out = new ArrayList<>();

@@ -67,6 +67,9 @@ values**, not the names:
   attribute that joins it to the parcel.
 - `recordUrl`: if the assessor has a public record page, find its URL pattern and test
   one with a real parcel. It must be https.
+- `layer.minScale`: how far in users zoom before parcels show. The default 10000 (1:10,000)
+  suits towns and suburbs. Suggest 25000 for mostly rural regions with large parcels, and
+  warn that more parcels load at once.
 - If the service is republished yearly under new names, set up `discovery`.
 
 Then iterate until clean:
@@ -110,8 +113,11 @@ README filled in. Work in the generated project from here on. Don't edit the tem
   or official ATAK. Say this plainly before the user tries a phone.
 - Walk the test checklist in the build doc with the user. You can't see their phone. Ask
   what they see.
+- The parcels are a map layer: users switch it on in Overlay Manager and zoom in past the
+  threshold. If someone "sees no parcels", check those two first; the plugin pane says which.
 - Plugin UI rules if you change code: dialogs and toasts use `MapView.getMapView().getContext()`,
-  never the plugin context; no `Spinner`; touch map items on the map thread (`postOnActive`).
+  never the plugin context; no `Spinner`; anonymous classes, not lambdas, for ATAK's own
+  listener interfaces; touch map items on the map thread (`postOnActive`).
 
 ## 7. Release zip
 

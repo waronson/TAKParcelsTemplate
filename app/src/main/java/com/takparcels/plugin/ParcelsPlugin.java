@@ -7,6 +7,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
@@ -25,7 +27,6 @@ import com.atakmap.android.maps.MapEventDispatcher;
 import com.atakmap.android.maps.MapGroup;
 import com.atakmap.android.maps.MapItem;
 import com.atakmap.android.maps.MapView;
-import com.atakmap.coremap.maps.coords.GeoBounds;
 import com.atakmap.coremap.maps.coords.GeoPoint;
 
 import com.takparcels.plugin.config.RegionConfig;
@@ -33,6 +34,7 @@ import com.takparcels.plugin.data.EnrichmentService;
 import com.takparcels.plugin.data.ParcelFactory;
 import com.takparcels.plugin.data.ParcelSource;
 import com.takparcels.plugin.data.Sources;
+import com.takparcels.plugin.layer.ParcelLayer;
 import com.takparcels.plugin.model.ParcelRecord;
 import com.takparcels.plugin.overlay.ParcelMapOverlay;
 
@@ -46,16 +48,15 @@ import gov.tak.api.ui.ToolbarItemAdapter;
 import gov.tak.platform.marshal.MarshalManager;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Parcels plugin: draws property parcel boundaries for the current map view, searches the
- * region by owner / address / parcel id, and shows a details card when a parcel is tapped.
+ * Parcels plugin: adds a map layer of property parcel boundaries ({@link ParcelLayer}, switched
+ * on and off in Overlay Manager), searches the region by owner / address / parcel id, and shows
+ * a details card when a parcel is tapped.
  * Everything region-specific (data source, field names, labels, lookups, extra layers) comes
  * from assets/region.json via {@link RegionConfig}; data comes from a {@link ParcelSource}.
  */
@@ -71,6 +72,8 @@ public class ParcelsPlugin implements IPlugin {
     private Pane detailPane;
 
     private ParcelMapOverlay mapOverlay;
+    private ParcelLayer layer;
+    private android.graphics.drawable.Drawable icon;
     private RegionConfig cfg;
     private ParcelSource source;
     private String configError;
@@ -86,17 +89,17 @@ public class ParcelsPlugin implements IPlugin {
     private LinearLayout layoutParcelList;
     private EditText editSearch;
     private Button btnSearch;
-    private Button btnLoad;
-    private Button btnClear;
+    private Button btnClearSearch;
+    private TextView txtLayerStatus;
+    private TextView txtThreshold;
+    private Button btnThresholdReset;
 
-    // Loaded parcels, keyed by the map-item base id (SBL without whitespace) for tap lookup.
-    private final List<ParcelRecord> loadedParcels = new ArrayList<>();
-    private final Map<String, ParcelRecord> parcelsByKey = new HashMap<>();
+    private final List<ParcelRecord> searchResults = new ArrayList<>();
 
     private MapEventDispatcher.MapEventDispatchListener tapListener;
     private ParcelCotDetailHandler cotDetailHandler;
-    private boolean loading = false;
-    private String listHeader = "Parcels";
+    private boolean searching = false;
+    private int searchId = 0;   // bumped when a search is cleared, so late results are dropped
 
     public ParcelsPlugin(IServiceController serviceController) {
         this.serviceController = serviceController;
@@ -123,6 +126,7 @@ public class ParcelsPlugin implements IPlugin {
         android.graphics.drawable.BitmapDrawable bitmapDrawable =
                 new android.graphics.drawable.BitmapDrawable(
                         pluginContext.getResources(), iconBitmap);
+        icon = bitmapDrawable;
 
         toolbarItem = new ToolbarItem.Builder(
                 pluginContext.getString(R.string.app_name),
@@ -180,6 +184,8 @@ public class ParcelsPlugin implements IPlugin {
         if (mapView != null) {
             mapOverlay = new ParcelMapOverlay(mapView, cfg);
             registerTapListener(mapView);
+            layer = new ParcelLayer(mapView, cfg, source, mapOverlay, icon, this::refreshLayerInfo);
+            layer.start();
         }
 
         // Register the CoT detail handler so shared parcels carry their id across the wire
@@ -201,7 +207,11 @@ public class ParcelsPlugin implements IPlugin {
         // Source setup in the background: newest-service discovery for live layers, opening the
         // offline file for local data.
         final ParcelSource src = source;
-        submit(src::init);
+        final ParcelLayer startedLayer = layer;
+        submit(() -> {
+            src.init();
+            if (startedLayer != null) mainHandler.post(startedLayer::onSourceReady);
+        });
 
         Log.d(TAG, "Parcels plugin started for " + cfg.name);
     }
@@ -216,8 +226,13 @@ public class ParcelsPlugin implements IPlugin {
             mapView.getMapEventDispatcher().removeMapEventListener(
                     MapEvent.ITEM_CLICK, tapListener);
         }
+        if (layer != null) {
+            layer.stop();
+            layer = null;
+        }
         if (mapOverlay != null) {
             mapOverlay.dispose();
+            mapOverlay = null;
         }
         if (cotDetailHandler != null) {
             try {
@@ -227,6 +242,8 @@ public class ParcelsPlugin implements IPlugin {
                 Log.d(TAG, "CoT detail handler unregister failed: " + t.getMessage());
             }
         }
+        searchId++;   // a search cut off here must not leave the box stuck
+        searching = false;
         executor.shutdownNow();
         if (source != null) source.close();
         Log.d(TAG, "Parcels plugin stopped");
@@ -257,10 +274,10 @@ public class ParcelsPlugin implements IPlugin {
                 MapItem item = event.getItem();
                 if (item == null) return;
 
-                // 1) Our own overlay items → open the card from the loaded record.
-                if (mapOverlay != null && mapOverlay.owns(item)) {
-                    ParcelRecord rec = lookupByItem(item);
-                    if (rec != null) mainHandler.post(() -> showDetailPane(rec));
+                // 1) A parcel we drew → open its card.
+                ParcelRecord rec = mapOverlay != null ? mapOverlay.parcelFor(item) : null;
+                if (rec != null) {
+                    mainHandler.post(() -> showDetailPane(rec, false));
                     return;
                 }
 
@@ -276,16 +293,6 @@ public class ParcelsPlugin implements IPlugin {
         };
         mapView.getMapEventDispatcher().addMapEventListener(
                 MapEvent.ITEM_CLICK, tapListener);
-    }
-
-    /** Resolve the tapped map item back to its ParcelRecord via the shared base key. */
-    private ParcelRecord lookupByItem(MapItem item) {
-        String uid = item.getUID();
-        if (uid == null) return null;
-        String key = uid;
-        if (uid.startsWith(ParcelMapOverlay.LINE_PREFIX)) key = uid.substring(ParcelMapOverlay.LINE_PREFIX.length());
-        else if (uid.startsWith(ParcelMapOverlay.UID_PREFIX)) key = uid.substring(ParcelMapOverlay.UID_PREFIX.length());
-        return parcelsByKey.get(key);
     }
 
     // ---- Panes ------------------------------------------------------------------------------
@@ -308,6 +315,7 @@ public class ParcelsPlugin implements IPlugin {
         if (!uiService.isPaneVisible(pluginPane)) {
             uiService.showPane(pluginPane, null);
         }
+        refreshLayerInfo();
         refreshList();
     }
 
@@ -319,8 +327,10 @@ public class ParcelsPlugin implements IPlugin {
         btnSearch = layout.findViewById(R.id.btn_search);
         TextView subtitle = layout.findViewById(R.id.txt_subtitle);
         if (subtitle != null) subtitle.setText(cfg != null ? cfg.subtitle : "");
-        btnLoad = layout.findViewById(R.id.btn_load);
-        btnClear = layout.findViewById(R.id.btn_clear);
+        btnClearSearch = layout.findViewById(R.id.btn_clear_search);
+        txtLayerStatus = layout.findViewById(R.id.txt_layer_status);
+        txtThreshold = layout.findViewById(R.id.txt_threshold);
+        btnThresholdReset = layout.findViewById(R.id.btn_threshold_reset);
 
         btnSearch.setOnClickListener(v -> runSearch());
 
@@ -360,14 +370,49 @@ public class ParcelsPlugin implements IPlugin {
             }
             return false;
         });
-        btnLoad.setOnClickListener(v -> loadParcelsInView());
-        btnClear.setOnClickListener(v -> clearAll());
+        editSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int n, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int n) { }
+            @Override public void afterTextChanged(Editable s) { refreshClearButton(); }
+        });
+        btnClearSearch.setOnClickListener(v -> clearSearch());
+        layout.findViewById(R.id.btn_threshold_set).setOnClickListener(v -> useCurrentZoom());
+        btnThresholdReset.setOnClickListener(v -> {
+            if (layer != null) layer.resetThreshold();
+        });
+        if (cfg != null) editSearch.setHint("Search owner, address, or " + cfg.label("id"));
         setStatus(idleStatus());
     }
 
     private String idleStatus() {
         if (cfg == null) return configError;
-        return "No parcels loaded. Pan to " + cfg.shortName + " and tap “Load Parcels in View.”";
+        return "Search all of " + cfg.shortName + ", or tap a parcel on the map.";
+    }
+
+    // ---- Parcel layer (switched on and off in Overlay Manager) ------------------------------
+
+    /** Shows what the layer is doing and its zoom threshold. */
+    private void refreshLayerInfo() {
+        if (txtLayerStatus == null) return;
+        boolean ready = layer != null;
+        txtLayerStatus.setText(ready ? layer.status()
+                : configError != null ? configError : "The parcel layer is not running.");
+        txtThreshold.setText(ready
+                ? "Show when closer than " + ParcelLayer.formatScale(layer.threshold()) : "");
+        btnThresholdReset.setVisibility(
+                ready && layer.hasCustomThreshold() ? View.VISIBLE : View.GONE);
+    }
+
+    private void useCurrentZoom() {
+        if (layer == null || layer.useCurrentZoom()) return;
+        toast("Zoomed out too far. The limit is "
+                + ParcelLayer.formatScale(RegionConfig.MAX_LAYER_SCALE) + ".");
+    }
+
+    private void toast(String s) {
+        MapView mv = MapView.getMapView();
+        if (mv == null) return;
+        android.widget.Toast.makeText(mv.getContext(), s, android.widget.Toast.LENGTH_LONG).show();
     }
 
     /** True (and explains in the status line) when the plugin cannot query. */
@@ -382,26 +427,29 @@ public class ParcelsPlugin implements IPlugin {
     // ---- Search (region-wide, by owner / address / parcel id) --------------------------------
 
     private void runSearch() {
-        if (loading || notReady()) return;
+        if (searching || notReady()) return;
         final String query = editSearch != null ? editSearch.getText().toString().trim() : "";
         if (query.isEmpty()) {
             setStatus("Enter an owner name, address, or " + cfg.label("id") + " to search.");
             return;
         }
         hideKeyboard();
-        loading = true;
+        searching = true;
+        final int id = ++searchId;
         setStatus("Searching for “" + query + "”…");
         submit(() -> {
             try {
                 final List<ParcelRecord> results = source.search(query);
                 mainHandler.post(() -> {
-                    loading = false;
+                    if (id != searchId) return;
+                    searching = false;
                     onSearchResults(query, results);
                 });
             } catch (final Exception e) {
                 Log.e(TAG, "Search failed", e);
                 mainHandler.post(() -> {
-                    loading = false;
+                    if (id != searchId) return;
+                    searching = false;
                     setStatus("Search error: " + e.getMessage());
                 });
             }
@@ -409,25 +457,36 @@ public class ParcelsPlugin implements IPlugin {
     }
 
     private void onSearchResults(String query, List<ParcelRecord> results) {
-        loadedParcels.clear();
-        parcelsByKey.clear();
-        loadedParcels.addAll(results);
-        for (ParcelRecord p : results) {
-            parcelsByKey.put(p.key(), p);
-        }
-        if (mapOverlay != null) {
-            mapOverlay.renderParcels(results);
-        }
-        listHeader = "Search Results";
+        searchResults.clear();
+        searchResults.addAll(results);
         if (results.isEmpty()) {
             setStatus("No parcels match “" + query + "”.");
         } else {
             String more = results.size() >= ParcelSource.SEARCH_LIMIT
                     ? " (showing first " + results.size() + " — refine to narrow)" : "";
-            setStatus(String.format(Locale.US, "%d match%s for “%s”%s. Tap a card, then Pan To.",
+            setStatus(String.format(Locale.US, "%d match%s for “%s”%s. Tap one to go to it.",
                     results.size(), results.size() == 1 ? "" : "es", query, more));
         }
         refreshList();
+    }
+
+    /** The ✕ in the search box: drops the query, the results and the highlighted parcel. */
+    private void clearSearch() {
+        searchId++;
+        searching = false;
+        searchResults.clear();
+        if (mapOverlay != null) mapOverlay.select(null);
+        editSearch.setText("");
+        hideKeyboard();
+        setStatus(idleStatus());
+        refreshList();
+    }
+
+    private void refreshClearButton() {
+        if (btnClearSearch == null) return;
+        boolean any = editSearch.length() > 0 || searching || !searchResults.isEmpty()
+                || (mapOverlay != null && mapOverlay.hasSelection());
+        btnClearSearch.setVisibility(any ? View.VISIBLE : View.GONE);
     }
 
     private void showKeyboardOn(final EditText field) {
@@ -458,100 +517,25 @@ public class ParcelsPlugin implements IPlugin {
         } catch (Exception ignored) { }
     }
 
-    // ---- Load parcels for the current map extent --------------------------------------------
-
-    private void loadParcelsInView() {
-        if (loading || notReady()) return;
-        final MapView mapView = MapView.getMapView();
-        if (mapView == null) return;
-
-        GeoBounds b = mapView.getBounds();
-        if (b == null) {
-            setStatus("Could not read map bounds.");
-            return;
-        }
-        final double north = b.getNorth();
-        final double south = b.getSouth();
-        final double east = b.getEast();
-        final double west = b.getWest();
-
-        loading = true;
-        setStatus("Loading parcels…");
-        submit(() -> {
-            try {
-                final ParcelSource.Result result =
-                        source.fetchInExtent(north, south, east, west);
-                mainHandler.post(() -> {
-                    loading = false;
-                    onParcelsLoaded(result);
-                });
-            } catch (final Exception e) {
-                Log.e(TAG, "Load failed", e);
-                mainHandler.post(() -> {
-                    loading = false;
-                    setStatus("Error loading parcels: " + e.getMessage());
-                });
-            }
-        });
-    }
-
-    private void onParcelsLoaded(ParcelSource.Result result) {
-        loadedParcels.clear();
-        parcelsByKey.clear();
-        loadedParcels.addAll(result.parcels);
-        for (ParcelRecord p : result.parcels) {
-            parcelsByKey.put(p.key(), p);
-        }
-
-        if (mapOverlay != null) {
-            mapOverlay.renderParcels(result.parcels);
-        }
-        listHeader = "Parcels in View";
-
-        String roll = " · " + source.describe();
-        if (result.parcels.isEmpty()) {
-            setStatus("No parcels in this view. Pan to " + cfg.shortName + " and try again.");
-        } else if (result.truncated) {
-            setStatus(String.format(Locale.US,
-                    "⚠ Showing %,d of %,d parcels — zoom in for full coverage.%s",
-                    result.parcels.size(), result.totalInView, roll));
-        } else {
-            setStatus(String.format(Locale.US, "Showing %,d parcels in view.%s",
-                    result.parcels.size(), roll));
-        }
-        refreshList();
-    }
-
-    private void clearAll() {
-        loadedParcels.clear();
-        parcelsByKey.clear();
-        if (mapOverlay != null) mapOverlay.clearOverlays();
-        if (editSearch != null) editSearch.setText("");
-        listHeader = "Parcels";
-        setStatus(idleStatus());
-        refreshList();
-    }
-
     private void setStatus(String s) {
         if (txtStatus != null) txtStatus.setText(s);
     }
 
-    // ---- Parcel list rows -------------------------------------------------------------------
+    // ---- Search result rows -------------------------------------------------------------------
 
     private void refreshList() {
         if (layoutParcelList == null) return;
         layoutParcelList.removeAllViews();
 
         if (txtSectionHeader != null) {
+            txtSectionHeader.setVisibility(searchResults.isEmpty() ? View.GONE : View.VISIBLE);
             txtSectionHeader.setText(String.format(Locale.US,
-                    "%s (%d)", listHeader, loadedParcels.size()));
+                    "Search Results (%d)", searchResults.size()));
         }
-
-        int shown = 0;
-        for (final ParcelRecord p : loadedParcels) {
-            if (shown++ >= 300) break; // keep the scroll list responsive
+        for (final ParcelRecord p : searchResults) {
             layoutParcelList.addView(buildRow(p));
         }
+        refreshClearButton();
     }
 
     private View buildRow(final ParcelRecord p) {
@@ -565,7 +549,7 @@ public class ParcelsPlugin implements IPlugin {
         row.setLayoutParams(lp);
         row.setBackgroundColor(0x1AFFFFFF);
         row.setClickable(true);
-        row.setOnClickListener(v -> showDetailPane(p));
+        row.setOnClickListener(v -> showDetailPane(p, true));
 
         TextView owner = new TextView(pluginContext);
         owner.setText(p.owner != null ? p.owner : "(owner not listed)");
@@ -597,11 +581,9 @@ public class ParcelsPlugin implements IPlugin {
 
     // ---- Detail pane ------------------------------------------------------------------------
 
-    private void showDetailPane(final ParcelRecord p) {
-        // Highlight the selected parcel's boundary on the map.
-        if (mapOverlay != null) {
-            mapOverlay.setSelected(p.key());
-        }
+    /** Opens a parcel's card, highlights the parcel and centers the map on it. */
+    private void showDetailPane(final ParcelRecord p, boolean zoomIn) {
+        if (mapOverlay != null) mapOverlay.select(p);
 
         View v = PluginLayoutInflater.inflate(pluginContext, R.layout.parcel_detail_layout, null);
         populateDetail(v, p);
@@ -631,7 +613,7 @@ public class ParcelsPlugin implements IPlugin {
         Button btnPanTo = v.findViewById(R.id.btn_pan_to);
         final double[] c = p.getCentroid();
         if (c != null) {
-            btnPanTo.setOnClickListener(x -> panToParcel(p));
+            btnPanTo.setOnClickListener(x -> panToParcel(p, true));
         } else {
             btnPanTo.setVisibility(View.GONE);
         }
@@ -647,7 +629,7 @@ public class ParcelsPlugin implements IPlugin {
         }
         uiService.showPane(detailPane, null);
 
-        if (c != null) panToParcel(p);
+        if (c != null) panToParcel(p, zoomIn);
 
         // Fetch each configured enrichment layer (e.g. E-911) in the background and append it
         // to this card when it returns. Guard against the pane having been replaced by another tap.
@@ -776,11 +758,11 @@ public class ParcelsPlugin implements IPlugin {
     }
 
     /**
-     * Re-centers the map on the parcel at the CURRENT zoom level (a plain pan — no zoom
-     * change), so the parcel comes into view without closing in tightly on the owner-name dot.
-     * Centers on the bounding-box center so the whole parcel sits centered, not the centroid.
+     * Centers the map on the parcel (the middle of its bounding box, so the whole parcel sits
+     * centered). Keeps the current zoom, unless {@code zoomIn} is set and the map is zoomed out
+     * too far for the parcel layer to show; then it zooms in just far enough.
      */
-    private void panToParcel(ParcelRecord p) {
+    private void panToParcel(ParcelRecord p, boolean zoomIn) {
         MapView mapView = MapView.getMapView();
         if (mapView == null) return;
 
@@ -793,7 +775,11 @@ public class ParcelsPlugin implements IPlugin {
             if (c == null) return;
             center = new GeoPoint(c[0], c[1]);
         }
-        mapView.getMapController().panTo(center, true);
+        if (zoomIn && layer != null && !layer.isZoomedIn()) {
+            mapView.getMapController().panZoomTo(center, layer.visibleScale(), true);
+        } else {
+            mapView.getMapController().panTo(center, true);
+        }
     }
 
     // ---- Share ------------------------------------------------------------------------------
@@ -928,7 +914,7 @@ public class ParcelsPlugin implements IPlugin {
                 mainHandler.post(() -> {
                     if (rec != null) {
                         showPane();          // ensure the plugin UI is up
-                        showDetailPane(rec);
+                        showDetailPane(rec, true);
                     } else {
                         setStatusSafe("Shared parcel " + id + " not found in the current data.");
                     }

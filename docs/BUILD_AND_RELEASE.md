@@ -54,12 +54,21 @@ also test tak.gov's signed APK before you hand it out.
 
 ## Test checklist
 
-- Live: load parcels in a dense area (more parcels than one request returns → "zoom in" warning).
-- Offline: load a wide view (no cap, so every parcel in view loads); check the map stays responsive.
+- Layer: Overlay Manager has one "… Parcels" row. Switching it off removes the parcels, and it
+  stays off after an ATAK restart. Repeat this on tak.gov's signed APK: developer ATAK is not
+  obfuscated, so it cannot show a toggle that breaks in release builds.
+- Zoom: parcels appear past the threshold shown in the plugin pane and disappear when zoomed
+  out. "Use current zoom" and "Reset" change it. Owner names appear closer in.
+- Pan and follow-me: parcels load as the map moves, without flicker. Tilt the map (3D) and
+  check that it stays responsive.
+- Live: zoom to a dense area (more parcels than one request returns → "Zoom in" warning).
+- Offline: on a tablet, zoom out to just inside the threshold in the densest area; there is no
+  cap, so check that the map stays responsive.
 - Tap inside a parcel → card. Tap Pan To, Back, Share (to another device or a data package).
-- Search by owner surname, by street, by parcel id.
+- Search by owner surname, by street, by parcel id. Tap a result while zoomed out and with the
+  layer off: the map goes to the parcel and highlights it. ✕ clears results and highlight.
 - Enrichment sections appear (if configured). The record link opens (if configured).
-- Offline: put the `.sqlite` in `atak/tools/parcels/`, enable airplane mode, load + search.
+- Offline: put the `.sqlite` in `atak/tools/parcels/`, enable airplane mode, zoom in + search.
 - Plugin reload, ATAK background/foreground, rotate, switch base map.
 
 ## Offline data on devices

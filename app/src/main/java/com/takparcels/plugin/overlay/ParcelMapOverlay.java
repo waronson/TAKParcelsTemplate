@@ -14,23 +14,30 @@ import com.takparcels.plugin.data.ParcelFactory;
 import com.takparcels.plugin.model.ParcelRecord;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * Renders parcels on the ATAK map: an outline-only boundary polyline per
- * parcel plus a tappable center dot carrying the owner/tax details.
+ * Draws parcels on the ATAK map: an outline plus a tappable center dot labeled with the owner.
  *
- * Mirrors the crash-avoidance approach proven in the TAK SafeView NY plugin: clear-and-rebuild
- * is run on the map's active thread (postOnActive) so it serializes with the native geometry
- * renderer, and a cheap signature check skips redundant rebuilds.
+ * There are two independent parts. The parcel layer ({@link #setParcels}) follows the map view.
+ * The selected parcel ({@link #select}) is highlighted and stays drawn even when the layer is
+ * off or zoomed out.
+ *
+ * Map changes run through postOnActive, i.e. on the UI thread and only while ATAK is in the
+ * foreground. Only parcels that enter or leave are touched, in small batches, so panning neither
+ * flickers nor blocks the UI.
  */
 public class ParcelMapOverlay {
 
     private static final String TAG = "ParcelMapOverlay";
-    /** UID prefixes used to recognize our map items in tap handling. */
-    public static final String UID_PREFIX = "takparcels-dot-";
-    public static final String LINE_PREFIX = "takparcels-line-";
+    private static final String DOT_PREFIX = "takparcels-dot-";
+    private static final String LINE_PREFIX = "takparcels-line-";
+    private static final String SELECTED_PREFIX = "takparcels-selected-";
 
     private static final int LINE_COLOR = 0xFFFFEB3B;  // bright yellow boundary
     private static final int DOT_COLOR = 0xFFFFC107;   // amber center dot
@@ -40,78 +47,140 @@ public class ParcelMapOverlay {
     private static final double SELECTED_WEIGHT = 5.0d;
 
     // Near-invisible interior fill so a tap inside the parcel registers a hit, while the map
-    // still reads as outline-only (alpha 0x03 ≈ 1%). Selected parcels get a faint cyan tint.
+    // still reads as outline-only (alpha 0x03 ≈ 1%). The selected parcel gets a faint cyan tint.
     private static final int HIT_FILL = 0x03FFFFFF;
     private static final int SELECTED_FILL = 0x3300E5FF;
 
+    /** Parcels added per UI-thread turn. */
+    private static final int BATCH = 150;
+
+    /** One parcel on the map. */
+    private static final class Drawn {
+        final ParcelRecord parcel;
+        final List<MapItem> items = new ArrayList<>(2);
+        Marker dot;
+
+        Drawn(ParcelRecord parcel) {
+            this.parcel = parcel;
+        }
+    }
+
     private final MapView mapView;
     private final RegionConfig cfg;
-    private MapGroup parcelGroup;
-    private final List<String> activeItemUids = new ArrayList<>();
-    // Boundary polyline for each parcel, keyed by its base id (ParcelRecord.key()),
-    // so a tapped parcel can be re-styled as "selected" and the previous one reset.
-    private final java.util.Map<String, Polyline> linesByKey = new java.util.HashMap<>();
-    private String selectedKey = null;
-    private String signature = null;
+    private final MapGroup layerGroup;
+    private final MapGroup selectedGroup;
+
+    /** What the layer should show, by {@link ParcelRecord#mapKey()}. */
+    private Map<String, ParcelRecord> wanted = new LinkedHashMap<>();
+    /** What the layer shows now. */
+    private final Map<String, Drawn> drawn = new HashMap<>();
+    private ParcelRecord selected;
+    private Drawn selectedDrawn;
+    private double labelResolution = Marker.DEFAULT_MAX_LABEL_RENDER_RESOLUTION;
+    private boolean syncQueued;
+    private boolean disposed;
 
     public ParcelMapOverlay(MapView mapView, RegionConfig cfg) {
         this.mapView = mapView;
         this.cfg = cfg;
-        String groupName = cfg.shortName + " Parcels";
+        layerGroup = group(cfg.shortName + " Parcels");
+        selectedGroup = group(cfg.shortName + " Selected Parcel");
+    }
+
+    private MapGroup group(String name) {
         MapGroup root = mapView.getRootGroup();
-        parcelGroup = root.findMapGroup(groupName);
-        if (parcelGroup == null) {
-            parcelGroup = root.addGroup(groupName);
+        MapGroup g = root.findMapGroup(name);
+        if (g == null) g = root.addGroup(name);
+        // Overlay Manager has one row for the whole layer; don't list its parcels as objects.
+        g.setMetaBoolean("addToObjList", false);
+        return g;
+    }
+
+    // ---- parcel layer (UI thread) ------------------------------------------------------------
+
+    /** Shows exactly these parcels in the layer. */
+    public void setParcels(List<ParcelRecord> parcels) {
+        Map<String, ParcelRecord> next = new LinkedHashMap<>();
+        for (ParcelRecord p : parcels) next.put(p.mapKey(), p);
+        wanted = next;
+        queueSync();
+    }
+
+    public void clearParcels() {
+        if (wanted.isEmpty() && drawn.isEmpty()) return;
+        wanted = new LinkedHashMap<>();
+        queueSync();
+    }
+
+    /** Owner names show when the map is closer than this many meters per pixel. */
+    public void setLabelResolution(double metersPerPixel) {
+        if (!(metersPerPixel > 0) || metersPerPixel == labelResolution) return;
+        labelResolution = metersPerPixel;
+        for (Drawn d : drawn.values()) {
+            if (d.dot != null) d.dot.setMetaDouble("maxLabelRenderResolution", metersPerPixel);
         }
     }
 
-    /** Renders the given parcels, replacing whatever is currently drawn. */
-    public void renderParcels(List<ParcelRecord> parcels) {
-        if (parcels == null) {
-            clearOverlays();
-            signature = null;
-            return;
-        }
-
-        String sig = computeSignature(parcels);
-        if (sig.equals(signature) && !activeItemUids.isEmpty()) {
-            return;
-        }
-        signature = sig;
-
-        final List<ParcelRecord> toRender = new ArrayList<>(parcels);
-        mapView.postOnActive(new Runnable() {
-            @Override
-            public void run() {
-                clearOverlays();
-                for (ParcelRecord p : toRender) {
-                    renderParcel(p);
-                }
-                Log.d(TAG, "Rendered " + activeItemUids.size() + " parcel items");
-            }
+    private void queueSync() {
+        if (syncQueued || disposed) return;
+        syncQueued = true;
+        mapView.postOnActive(() -> {
+            syncQueued = false;
+            sync();
         });
     }
 
-    private String computeSignature(List<ParcelRecord> parcels) {
-        StringBuilder sb = new StringBuilder();
-        for (ParcelRecord p : parcels) {
-            sb.append(p.key()).append('|');
-            double[] c = p.getCentroid();
-            if (c != null) {
-                sb.append((int) (c[0] * 100000)).append(',').append((int) (c[1] * 100000));
+    /** Moves the map one step closer to {@link #wanted}, and queues the next step if needed. */
+    private void sync() {
+        if (disposed) return;
+        // The selected parcel has its own items, so the layer leaves it out.
+        String skip = selected != null ? selected.mapKey() : null;
+        for (Iterator<Map.Entry<String, Drawn>> it = drawn.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<String, Drawn> e = it.next();
+            if (!wanted.containsKey(e.getKey()) || e.getKey().equals(skip)) {
+                remove(layerGroup, e.getValue());
+                it.remove();
             }
-            sb.append(';');
         }
-        return sb.toString();
+        int added = 0;
+        for (Map.Entry<String, ParcelRecord> e : wanted.entrySet()) {
+            if (drawn.containsKey(e.getKey()) || e.getKey().equals(skip)) continue;
+            if (added++ == BATCH) {
+                queueSync();
+                return;
+            }
+            drawn.put(e.getKey(), draw(layerGroup, e.getValue(), e.getKey(), false));
+        }
     }
 
-    private void renderParcel(ParcelRecord p) {
+    // ---- selected parcel (UI thread) ---------------------------------------------------------
+
+    /** Highlights this parcel, replacing any earlier selection. Null clears it. */
+    public void select(ParcelRecord p) {
+        if (p == selected) return;
+        selected = p;
+        mapView.postOnActive(() -> {
+            if (disposed || p != selected) return;   // replaced by a later selection
+            if (selectedDrawn != null) remove(selectedGroup, selectedDrawn);
+            selectedDrawn = p != null ? draw(selectedGroup, p, p.mapKey(), true) : null;
+        });
+        queueSync();   // the layer takes back the old selection and drops the new one
+    }
+
+    public boolean hasSelection() {
+        return selected != null;
+    }
+
+    // ---- map items ---------------------------------------------------------------------------
+
+    private Drawn draw(MapGroup group, ParcelRecord p, String key, boolean highlight) {
+        Drawn d = new Drawn(p);
         List<double[]> ring = p.getRing();
-        if (ring == null || ring.size() < 3) return;
+        if (ring == null || ring.size() < 3) return d;
+        String prefix = highlight ? SELECTED_PREFIX : "";
+        String remarks = buildRemarks(cfg, p);
 
-        String base = p.key();
-
-        // --- boundary outline (no fill) ---
+        // --- boundary outline ---
         List<double[]> closed = new ArrayList<>(ring);
         double[] first = closed.get(0);
         double[] last = closed.get(closed.size() - 1);
@@ -122,50 +191,83 @@ public class ParcelMapOverlay {
         for (int i = 0; i < closed.size(); i++) {
             pts[i] = new GeoPoint(closed.get(i)[0], closed.get(i)[1]);
         }
-        String lineUid = LINE_PREFIX + base;
-        Polyline line = new Polyline(lineUid);
+        Polyline line = new Polyline(prefix + LINE_PREFIX + key);
         line.setPoints(pts);
-        // Filled + closed so a tap ANYWHERE inside the parcel hit-tests to this shape (not
-        // just the boundary line). The fill is drawn at near-zero alpha so it stays visually
-        // "outline only" — invisible shading, but present for touch. When selected we raise
-        // the fill alpha slightly to visibly tint the chosen parcel.
+        // Filled + closed so a tap ANYWHERE inside the parcel hit-tests to this shape, not just
+        // its boundary line.
         line.setStyle(Polyline.STYLE_STROKE_MASK | Polyline.STYLE_CLOSED_MASK
                 | Polyline.STYLE_FILLED_MASK);
-        boolean sel = base.equals(selectedKey);
-        line.setStrokeColor(sel ? SELECTED_COLOR : LINE_COLOR);
-        line.setStrokeWeight(sel ? SELECTED_WEIGHT : LINE_WEIGHT);
-        line.setFillColor(sel ? SELECTED_FILL : HIT_FILL);
+        line.setStrokeColor(highlight ? SELECTED_COLOR : LINE_COLOR);
+        line.setStrokeWeight(highlight ? SELECTED_WEIGHT : LINE_WEIGHT);
+        line.setFillColor(highlight ? SELECTED_FILL : HIT_FILL);
         line.setMetaString("callsign", parcelCallsign(p));
-        line.setMetaString("remarks", buildRemarks(cfg, p));
-        line.setMetaBoolean("movable", false);
-        line.setMetaBoolean("editable", false);
-        line.setMetaBoolean("removable", true);
-        parcelGroup.addItem(line);
-        activeItemUids.add(lineUid);
-        linesByKey.put(base, line);
+        line.setMetaString("remarks", remarks);
+        add(group, d, line);
 
-        // --- center dot marker (tappable), labeled with the owner name ---
+        // --- center dot (tappable), labeled with the owner name ---
         double[] c = p.getCentroid();
         if (c != null) {
-            String dotUid = UID_PREFIX + base;
-            Marker dot = new Marker(new GeoPoint(c[0], c[1]), dotUid);
+            Marker dot = new Marker(new GeoPoint(c[0], c[1]), prefix + DOT_PREFIX + key);
             dot.setType("b-m-p-s-m");   // generic spot marker
             dot.setMetaString("callsign", ownerLabel(p));
             dot.setTitle(ownerLabel(p));
             dot.setMetaString("how", "m-g");
-            dot.setMetaString("remarks", buildRemarks(cfg, p));
-            dot.setMetaBoolean("movable", false);
-            dot.setMetaBoolean("editable", false);
-            dot.setMetaBoolean("removable", true);
+            dot.setMetaString("remarks", remarks);
             dot.setMetaInteger("color", DOT_COLOR);
-            // Always render the owner-name label next to the dot (not only on tap).
-            dot.setMetaString("labels_on", "true");
-            dot.setMetaBoolean("labels_on", true);
-            dot.setTextRenderFlag(Marker.TEXT_STATE_ALWAYS_SHOW);
-            parcelGroup.addItem(dot);
-            activeItemUids.add(dotUid);
+            if (highlight) {
+                dot.setTextRenderFlag(Marker.TEXT_STATE_ALWAYS_SHOW);
+            } else {
+                dot.setTextRenderFlag(Marker.TEXT_STATE_DEFAULT);
+                dot.setMetaDouble("maxLabelRenderResolution", labelResolution);
+            }
+            add(group, d, dot);
+            d.dot = dot;
         }
+        return d;
     }
+
+    private static void add(MapGroup group, Drawn d, MapItem item) {
+        item.setMetaBoolean("movable", false);
+        item.setMetaBoolean("editable", false);
+        item.setMetaBoolean("removable", true);
+        item.setMetaBoolean("addToObjList", false);
+        group.addItem(item);
+        d.items.add(item);
+    }
+
+    private static void remove(MapGroup group, Drawn d) {
+        for (MapItem item : d.items) group.removeItem(item);
+    }
+
+    /** The parcel a map item belongs to, or null if it is not one of ours. */
+    public ParcelRecord parcelFor(MapItem item) {
+        String uid = item != null ? item.getUID() : null;
+        if (uid == null) return null;
+        if (uid.startsWith(SELECTED_PREFIX)) {
+            return selectedDrawn != null && selectedDrawn.items.contains(item)
+                    ? selectedDrawn.parcel : null;
+        }
+        Drawn d = null;
+        if (uid.startsWith(LINE_PREFIX)) d = drawn.get(uid.substring(LINE_PREFIX.length()));
+        else if (uid.startsWith(DOT_PREFIX)) d = drawn.get(uid.substring(DOT_PREFIX.length()));
+        return d != null && d.items.contains(item) ? d.parcel : null;
+    }
+
+    public void dispose() {
+        disposed = true;
+        for (MapGroup g : new MapGroup[]{layerGroup, selectedGroup}) {
+            g.clearItems();
+            MapGroup parent = g.getParentGroup();
+            if (parent != null) parent.removeGroup(g);
+        }
+        drawn.clear();
+        wanted.clear();
+        selected = null;
+        selectedDrawn = null;
+        Log.d(TAG, "removed parcel overlay");
+    }
+
+    // ---- text --------------------------------------------------------------------------------
 
     /** Short label shown under the dot — owner name (or parcel id fallback). */
     private String ownerLabel(ParcelRecord p) {
@@ -223,69 +325,5 @@ public class ParcelMapOverlay {
         if (!label.isEmpty()) sb.append(label).append(": ");
         else sb.append("  ");
         sb.append(value).append("\n");
-    }
-
-    public void clearOverlays() {
-        if (parcelGroup != null) {
-            parcelGroup.clearItems();
-        }
-        activeItemUids.clear();
-        linesByKey.clear();
-        selectedKey = null;
-        signature = null;
-    }
-
-    /**
-     * Highlights the parcel identified by {@code key} (ParcelRecord.key()) as selected,
-     * resetting the previously-selected one. Runs on the active map thread so restyling is
-     * serialized with the native renderer.
-     */
-    public void setSelected(final String key) {
-        mapView.postOnActive(new Runnable() {
-            @Override
-            public void run() {
-                if (selectedKey != null && !selectedKey.equals(key)) {
-                    Polyline prev = linesByKey.get(selectedKey);
-                    if (prev != null) {
-                        prev.setStrokeColor(LINE_COLOR);
-                        prev.setStrokeWeight(LINE_WEIGHT);
-                        prev.setFillColor(HIT_FILL);
-                    }
-                }
-                selectedKey = key;
-                Polyline cur = linesByKey.get(key);
-                if (cur != null) {
-                    cur.setStrokeColor(SELECTED_COLOR);
-                    cur.setStrokeWeight(SELECTED_WEIGHT);
-                    cur.setFillColor(SELECTED_FILL);
-                }
-            }
-        });
-    }
-
-    /** The base key of the currently selected parcel, or null. */
-    public String getSelectedKey() {
-        return selectedKey;
-    }
-
-    public int getActiveOverlayCount() {
-        return activeItemUids.size();
-    }
-
-    /** True if the given map item belongs to this overlay (a parcel dot or line). */
-    public boolean owns(MapItem item) {
-        if (item == null || item.getUID() == null) return false;
-        String uid = item.getUID();
-        return uid.startsWith(UID_PREFIX) || uid.startsWith(LINE_PREFIX);
-    }
-
-    public void dispose() {
-        clearOverlays();
-        if (parcelGroup != null) {
-            MapGroup parent = parcelGroup.getParentGroup();
-            if (parent != null) {
-                parent.removeGroup(parcelGroup);
-            }
-        }
     }
 }

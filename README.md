@@ -1,8 +1,9 @@
 # TAK Parcels Template
 
 Build an ATAK plugin that shows **your county's (or region's) property parcels** on the
-map: boundary lines, owner and assessment details on tap, region-wide search by owner,
-address or parcel number, and sharing parcels to other TAK users.
+map: a layer of boundary lines that appears as you zoom in, owner and assessment details on
+tap, region-wide search by owner, address or parcel number, and sharing parcels to other TAK
+users.
 
 The plugin code is region-neutral. Everything about your region is one JSON file:
 the data source, which attribute holds what, labels, code lookups, and optional extra
@@ -13,7 +14,14 @@ layers such as E-911 address points. A worked example for Sullivan County, NY is
 |---|---|
 | ![Parcel details card next to a highlighted parcel on the map](docs/screenshots/parcel-card-demo.jpg) | ![Search results listing demo parcels, with one parcel outlined on the map](docs/screenshots/search-demo.jpg) |
 
-*Illustrations with demo data: the parcels, owners and imagery are not a real place or person.*
+*Illustrations with demo data: the parcels, owners and imagery are not a real place or person.
+The search picture is from an earlier version; the Load and Clear buttons are now a map layer.*
+
+## Using the plugin
+
+Switch the parcel layer on and off in ATAK's **Overlay Manager** (it starts on). Parcels show
+when the map is zoomed in past 1:10,000. Set another default for your region with
+[`layer.minScale`](docs/REGION_CONFIG.md#layer), or change it on one device in the plugin pane.
 
 ## Data you can use
 
@@ -76,7 +84,8 @@ generating the project, building, and the release zip.
 - Parcel data includes owner names and addresses. Never commit offline `.sqlite` files
   or source data, and follow your agency's data-sharing rules when distributing them.
 - Live layers must be public (no token). The plugin sends only map-extent and search
-  queries to the layer's server.
+  queries to the layer's server. With the layer on and zoomed in, it sends the area being
+  viewed each time the map moves. Offline data avoids that.
 
 ## Repository layout
 
