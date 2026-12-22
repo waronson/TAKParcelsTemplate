@@ -9,14 +9,14 @@
 buildscript {
 
     ext.PLUGIN_VERSION = "1.0"
-    // Target ATAK release. Default 5.7.0; build for another release with e.g. `-Patak=5.6.0`
+    // Target ATAK release. Default 5.9.0; build for another release with e.g. `-Patak=5.8.0`
     // and that SDK's main.jar in app/libs.
-    ext.ATAK_VERSION = project.findProperty('atak') ?: '5.7.0'
+    ext.ATAK_VERSION = project.findProperty('atak') ?: '5.9.0'
     // versionCode is derived from PLUGIN_VERSION and the ATAK target, never from git (takdev's
     // getVersionCode() yields 1 on tak.gov's git-less build, so MDM/Knox refuses the update):
     //   (major*10000 + minor*100 + patch) * 10000 + atakMajor*1000 + atakMinor*10 + atakPatch
-    // so each ATAK build of a release gets its own code (0.3 → 3005060 / 3005070 / 3005080 for
-    // 5.6 / 5.7 / 5.8) and every new PLUGIN_VERSION outranks all of them.
+    // so each ATAK build of a release gets its own code (0.3 → 3005070 / 3005080 / 3005090 for
+    // 5.7 / 5.8 / 5.9) and every new PLUGIN_VERSION outranks all of them.
     def pv = PLUGIN_VERSION.tokenize('.')*.toInteger()
     def av = ATAK_VERSION.tokenize('.').take(3)*.toInteger()
     if (pv.size() > 3 || pv[0] > 20 || pv.drop(1).any { it > 99 } || av.size() < 2

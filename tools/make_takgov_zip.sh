@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the tak.gov source-submission zip for a generated parcels plugin, then verify it.
 #
-#   tools/make_takgov_zip.sh <project-dir> [--atak 5.7.0] [--verify-build <ATAK-CIV-x.y.z-SDK dir>]
+#   tools/make_takgov_zip.sh <project-dir> [--atak 5.9.0] [--verify-build <ATAK-CIV-x.y.z-SDK dir>]
 #
 # tak.gov builds the release APK from this zip and signs it; that build is the only one that
 # loads on non-developer ATAK. Build and submit one zip per ATAK version your devices run

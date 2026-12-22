@@ -104,7 +104,7 @@ README filled in. Work in the generated project from here on. Don't edit the tem
 - The user needs the ATAK-CIV SDK from tak.gov for each ATAK version their devices run.
   Help them fill `local.properties` (`sdk.dir`, `takdev.plugin`, `sdk.path`), copy the
   SDK's `main.jar` to `app/libs/` and `android_keystore` to `app/build/`.
-- `./gradlew assembleCivDebug` (and `-Patak=5.6.0` etc. for other targets). Compile every
+- `./gradlew assembleCivDebug` (and `-Patak=5.8.0` etc. for other targets). Compile every
   target the fleet runs; classes differ between ATAK versions.
 - **Debug builds load only in the SDK's developer ATAK** (`atak.apk`), never in Play Store
   or official ATAK. Say this plainly before the user tries a phone.
@@ -116,7 +116,7 @@ README filled in. Work in the generated project from here on. Don't edit the tem
 ## 7. Release zip
 
 ```sh
-tools/make_takgov_zip.sh ../<Name> --atak 5.7.0 --verify-build /path/to/ATAK-CIV-5.7.0.x-SDK
+tools/make_takgov_zip.sh ../<Name> --atak 5.9.0 --verify-build /path/to/ATAK-CIV-5.9.0.x-SDK
 ```
 
 One zip per ATAK version. Every packaging (1-7) and security (S1-S9) check must be `[ok]`.

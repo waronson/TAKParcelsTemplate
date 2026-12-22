@@ -2,11 +2,13 @@
 
 ## What you need
 
-- Android Studio or the Android SDK command-line tools, plus JDK 17.
+- Android Studio or the Android SDK command-line tools with platform 36 and the build
+  tools the build asks for (35.0.0), plus JDK 17 or newer (`JAVA_HOME` must point at it).
 - The **ATAK-CIV SDK** for each ATAK version your devices run, from
   [tak.gov](https://tak.gov) (free account). Unzip it anywhere. It contains `main.jar`,
-  `mapping.txt`, `android_keystore`, `atak-gradle-takdev.jar` and a developer build of ATAK
-  (`atak.apk`).
+  `android_keystore`, `atak-gradle-takdev.jar` and a developer build of ATAK (`atak.apk`).
+  Older SDKs also have `mapping.txt`; without it (5.9.0.4), a local release build warns
+  "no mapping file could be established" and obfuscates only the plugin.
 - A tak.gov account with access to the third-party plugin build pipeline, for releases.
 
 ## Local setup
@@ -19,9 +21,10 @@ Edit `local.properties`:
 
 ```properties
 sdk.dir=/path/to/Android/sdk
+# On Windows use forward slashes: C:/Users/me/ATAK-CIV-5.9.0.x-SDK
 # Either build offline from the SDK…
-takdev.plugin=/path/to/ATAK-CIV-5.7.0.x-SDK/atak-gradle-takdev.jar
-sdk.path=/path/to/ATAK-CIV-5.7.0.x-SDK
+takdev.plugin=/path/to/ATAK-CIV-5.9.0.x-SDK/atak-gradle-takdev.jar
+sdk.path=/path/to/ATAK-CIV-5.9.0.x-SDK
 # …or resolve it from tak.gov's artifactory:
 # takrepo.url=https://artifacts.tak.gov/artifactory/maven
 # takrepo.user=<username>
@@ -34,8 +37,8 @@ Neither is ever committed or zipped.
 ## Development builds
 
 ```sh
-./gradlew assembleCivDebug                  # ATAK target from app/build.gradle (5.7.0)
-./gradlew -Patak=5.6.0 assembleCivDebug     # another target: use that SDK's main.jar
+./gradlew assembleCivDebug                  # ATAK target from app/build.gradle (5.9.0)
+./gradlew -Patak=5.8.0 assembleCivDebug     # another target: use that SDK's main.jar
 adb install -r app/build/outputs/apk/civ/debug/*.apk
 ```
 
@@ -45,7 +48,9 @@ Install the SDK's `atak.apk` on a test phone, install your plugin, then in ATAK 
 *Settings → Tool Preferences → Plugins* (or the Plugins tool), tap *Sync*, then load it.
 
 Before every submission, also build `assembleCivRelease` locally. Debug builds skip
-ProGuard/R8, so release-only failures stay hidden until tak.gov rejects the zip.
+ProGuard/R8, so release-only failures stay hidden until tak.gov rejects the zip. If the SDK
+has no `mapping.txt`, the local release build is not renamed to match official ATAK, so
+also test tak.gov's signed APK before you hand it out.
 
 ## Test checklist
 
@@ -74,8 +79,8 @@ source data.
 Only tak.gov can sign a plugin that loads on official ATAK. It builds from a source zip:
 
 ```sh
-tools/make_takgov_zip.sh . --atak 5.7.0 --verify-build /path/to/ATAK-CIV-5.7.0.x-SDK
-tools/make_takgov_zip.sh . --atak 5.6.0 --verify-build /path/to/ATAK-CIV-5.6.0.x-SDK
+tools/make_takgov_zip.sh . --atak 5.9.0 --verify-build /path/to/ATAK-CIV-5.9.0.x-SDK
+tools/make_takgov_zip.sh . --atak 5.8.0 --verify-build /path/to/ATAK-CIV-5.8.0.x-SDK
 ```
 
 Each run writes `../<Plugin>-takgov/ATAK<ver>/<Plugin>.zip` (about 100-300 KB), runs the
@@ -90,8 +95,8 @@ signed APK.
 
 - `PLUGIN_VERSION` in `app/build.gradle` is the release number. Bump it only for real
   changes. A rebuild for another ATAK version keeps it.
-- `versionCode` comes from `PLUGIN_VERSION` **and** the ATAK target (1.2.0 on 5.7.0 →
-  `102005070`), never from git. tak.gov builds from a git-less zip, where git-based codes
+- `versionCode` comes from `PLUGIN_VERSION` **and** the ATAK target (1.2.0 on 5.9.0 →
+  `102005090`), never from git. tak.gov builds from a git-less zip, where git-based codes
   collapse to 1 and MDMs refuse the "upgrade".
 - Never replace an APK under a release that has already gone out. A new build is a new
   version.

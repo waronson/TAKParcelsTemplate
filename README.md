@@ -49,7 +49,7 @@ python3 tools/import_parcels.py --config regions/orange-ny.json parcels.shp -o o
 
 # 5. Build, test, then make the tak.gov submission zip (security-checked)
 cd ../OrangeParcels && ./gradlew assembleCivDebug
-tools/make_takgov_zip.sh . --atak 5.7.0 --verify-build /path/to/ATAK-CIV-5.7.0.x-SDK
+tools/make_takgov_zip.sh . --atak 5.9.0 --verify-build /path/to/ATAK-CIV-5.9.0.x-SDK
 ```
 
 The tools need only Python 3, plus GDAL (`ogr2ogr`) for shapefiles, geodatabases and
