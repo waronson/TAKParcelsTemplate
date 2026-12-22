@@ -9,4 +9,7 @@ android_keystore
 *.keystore
 *.jks
 .DS_Store
+# Parcel data (owner names and addresses)
+*.sqlite
+*.sqlite.tmp
 .takdev/

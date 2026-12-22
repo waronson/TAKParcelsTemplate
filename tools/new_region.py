@@ -10,6 +10,7 @@ Check a region config, then generate a ready-to-build ATAK plugin project from t
   python3 tools/new_region.py regions/orange-ny.json --plugin-name OrangeParcels \
       --package org.orangecountyny.parcels --app-name "Orange Parcels" \
       --org "Orange County Emergency Services"
+  # with source.sqlite.bundled, add --data orange-ny.sqlite to put the parcels inside the plugin
 
 Python 3 standard library only.
 """
@@ -50,6 +51,14 @@ def err(msg):
 def warn(msg):
     warnings.append(msg)
     print("  warning " + msg)
+
+
+def sqlite_name(cfg):
+    return (cfg["source"].get("sqlite") or {}).get("file") or cfg["id"] + ".sqlite"
+
+
+def is_bundled(cfg):
+    return (cfg["source"].get("sqlite") or {}).get("bundled") is True
 
 
 def get(url, params=None):
@@ -133,6 +142,17 @@ def check(path, data=None, offline=False):
             err("source.arcgis.url is required for type arcgis")
         else:
             warn("auto with no arcgis.url means offline-only; type \"sqlite\" says so more clearly")
+    sq = src.get("sqlite") or {}
+    if "bundled" in sq and type(sq["bundled"]) is not bool:
+        err("source.sqlite.bundled must be true or false")
+    if is_bundled(cfg):
+        if stype == "arcgis":
+            err('source.sqlite.bundled needs source.type "sqlite"')
+        elif stype == "auto" and ag.get("url"):
+            warn("bundled data is always used, so the live layer is only a fallback if the device "
+                 "cannot unpack it; type \"sqlite\" never goes online for parcels")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.sqlite", sqlite_name(cfg)):
+            err("source.sqlite.file must be a plain name ending in .sqlite when bundled")
     disc = ag.get("discovery")
     if disc:
         try:
@@ -216,8 +236,10 @@ def check(path, data=None, offline=False):
             if nopid:
                 warn(f"{data}: {nopid:,} parcels have no id (they show, but cannot be shared)")
             print(f"  ok      offline file: {n:,} parcels, imported {meta.get('imported_at')}")
-            want = (src.get("sqlite") or {}).get("file") or cfg["id"] + ".sqlite"
-            if os.path.basename(data) != want:
+            if meta.get("region") and meta["region"] != cfg.get("id"):
+                warn(f"{data} was built for region {meta['region']}, not {cfg.get('id')}")
+            want = sqlite_name(cfg)
+            if os.path.basename(data) != want and not is_bundled(cfg):
                 warn(f"the plugin looks for atak/tools/parcels/{want}; rename the file or set source.sqlite.file")
         except Exception as e:
             err(f"{data}: not a parcel file from import_parcels.py ({e})")
@@ -250,6 +272,8 @@ def generate(cfg_path, cfg, a):
     if not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+", pkg):
         sys.exit("--package must look like org.example.parcels (lower case, dotted, 2+ parts)")
     out = os.path.abspath(a.out or os.path.join(os.path.dirname(ROOT), name))
+    if is_bundled(cfg) and not a.data:
+        sys.exit("source.sqlite.bundled is true: pass --data <file from import_parcels.py> to bundle")
     if os.path.exists(out):
         sys.exit(f"{out} already exists; pick another --out or remove it")
     app_name = a.app_name or f"{cfg.get('shortName', name)} Parcels"
@@ -264,13 +288,17 @@ def generate(cfg_path, cfg, a):
         if not os.path.exists(s):
             continue
         if os.path.isdir(s):
-            shutil.copytree(s, d, ignore=shutil.ignore_patterns(".DS_Store", "__pycache__", "build"))
+            shutil.copytree(s, d, ignore=shutil.ignore_patterns(
+                ".DS_Store", "__pycache__", "build", "*.sqlite", "*.sqlite.tmp"))
         else:
             os.makedirs(os.path.dirname(d), exist_ok=True)
             shutil.copy2(s, d)
     os.makedirs(os.path.join(out, "regions"))
     shutil.copy2(cfg_path, os.path.join(out, "regions", os.path.basename(cfg_path)))
     shutil.copy2(cfg_path, os.path.join(out, "app/src/main/assets/region.json"))
+    if is_bundled(cfg):
+        os.makedirs(os.path.join(out, "app/src/main/assets/parcels"), exist_ok=True)
+        shutil.copyfile(a.data, os.path.join(out, "app/src/main/assets/parcels", sqlite_name(cfg)))
 
     # Java package
     jroot = os.path.join(out, "app/src/main/java")
@@ -320,16 +348,24 @@ def generate(cfg_path, cfg, a):
         readme = f.read()
     src = cfg["source"]
     ag = src.get("arcgis") or {}
+    stype = src.get("type", "arcgis" if ag else "sqlite")
+    if stype == "sqlite":
+        ag = {}   # never contacted
     hosts = sorted({urllib.parse.urlparse(u).netloc for u in
                     [ag.get("url"), (ag.get("discovery") or {}).get("folderUrl"), cfg.get("recordUrl")]
                     + [e.get("url") for e in cfg.get("enrichments") or []] if u})
-    stype = src.get("type", "arcgis")
     data_line = {
         "arcgis": f"Parcels are read live from the public ArcGIS layer {ag.get('url')}.",
         "sqlite": "Parcels are read from an offline file on the device (see Developer Notes).",
         "auto": "Parcels are read from the offline file when it is on the device, otherwise live "
                 f"from the public ArcGIS layer {ag.get('url')}.",
     }.get(stype, "")
+    offline = (f"Copy it to\n  atak/tools/parcels/{sqlite_name(cfg)} on the device.")
+    if is_bundled(cfg):
+        data_line = ("Parcels are read from a database inside the plugin, which is copied to ATAK's "
+                     "private storage\non first start. No network is needed for parcels.")
+        offline = ("It is bundled as\n  app/src/main/assets/parcels/" + sqlite_name(cfg)
+                   + " (not in git). To refresh it, replace that\n  file, raise PLUGIN_VERSION and rebuild.")
     readme = (readme.replace("{{APP_NAME}}", app_name).replace("{{REGION}}", cfg["name"])
               .replace("{{MIN_SCALE}}", f"{(cfg.get('layer') or {}).get('minScale', 10000):,}")
               .replace("{{DATA_SOURCE}}", data_line)
@@ -337,7 +373,7 @@ def generate(cfg_path, cfg, a):
                        if hosts else "None; all data is on the device.")
               .replace("{{ORG}}", a.org or "<your organization>")
               .replace("{{PACKAGE}}", pkg).replace("{{PLUGIN}}", name)
-              .replace("{{SQLITE}}", (src.get("sqlite") or {}).get("file") or cfg["id"] + ".sqlite")
+              .replace("{{SQLITE}}", sqlite_name(cfg)).replace("{{OFFLINE_USE}}", offline)
               .replace("{{CONFIG}}", os.path.basename(cfg_path)))
     with open(os.path.join(out, "README.md"), "w", encoding="utf-8") as f:
         f.write(readme)
@@ -353,6 +389,8 @@ def generate(cfg_path, cfg, a):
         sys.exit("template package left in: " + ", ".join(leftovers))
     print(f"\nGenerated {out}")
     print(f"  plugin {name}  package {pkg}  app name \"{app_name}\"  version {version}")
+    if is_bundled(cfg):
+        print(f"  bundled {sqlite_name(cfg)}, {os.path.getsize(a.data) / 1e6:.1f} MB")
     print("Next: copy template.local.properties to local.properties and fill it in, then build "
           "(docs/BUILD_AND_RELEASE.md).")
 
@@ -362,7 +400,8 @@ def main():
     ap.add_argument("config")
     ap.add_argument("--check", action="store_true", help="only validate the config")
     ap.add_argument("--offline", action="store_true", help="skip live URL checks")
-    ap.add_argument("--data", help="also check an offline .sqlite built by import_parcels.py")
+    ap.add_argument("--data", help="offline .sqlite built by import_parcels.py: checked, and put in "
+                    "the plugin when source.sqlite.bundled is true")
     ap.add_argument("--plugin-name", help="letters+digits; folder, APK and ProGuard name, e.g. OrangeParcels")
     ap.add_argument("--package", help="Java package, e.g. org.orangecountyny.parcels")
     ap.add_argument("--app-name", help='name shown in ATAK, e.g. "Orange Parcels"')

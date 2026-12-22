@@ -31,7 +31,7 @@ when the map is zoomed in past 1:10,000. Set another default for your region wit
 - **Your own files**: shapefile, file geodatabase, GeoPackage, KML/KMZ, GeoJSON, CSV
   with WKT. Or a full download of an ArcGIS layer for areas without coverage.
   `tools/import_parcels.py` turns them into an offline file the plugin reads on the
-  device.
+  device, from its storage or [inside the plugin itself](docs/BUILD_AND_RELEASE.md#parcels-inside-the-plugin).
 - **Both**: `"type": "auto"` uses the offline file when it is on the device and live data
   otherwise.
 
@@ -54,6 +54,7 @@ python3 tools/new_region.py regions/orange-ny.json --plugin-name OrangeParcels \
 
 # 4. Optional offline data
 python3 tools/import_parcels.py --config regions/orange-ny.json parcels.shp -o orange-ny.sqlite
+#    Do this before step 3 to put it inside the plugin: set source.sqlite.bundled, add --data
 
 # 5. Build, test, then make the tak.gov submission zip (security-checked)
 cd ../OrangeParcels && ./gradlew assembleCivDebug
@@ -82,7 +83,8 @@ generating the project, building, and the release zip.
   ATAK-CIV SDK. To run on official ATAK, submit the zip from `tools/make_takgov_zip.sh`
   to tak.gov, which builds and signs it. Do this once per ATAK version you use.
 - Parcel data includes owner names and addresses. Never commit offline `.sqlite` files
-  or source data, and follow your agency's data-sharing rules when distributing them.
+  or source data, and follow your agency's data-sharing rules when distributing them. Bundled
+  parcels go to tak.gov with the source, and into every copy of the APK.
 - Live layers must be public (no token). The plugin sends only map-extent and search
   queries to the layer's server. With the layer on and zoomed in, it sends the area being
   viewed each time the map moves. Offline data avoids that.

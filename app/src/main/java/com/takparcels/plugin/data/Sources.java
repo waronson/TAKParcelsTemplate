@@ -1,5 +1,7 @@
 package com.takparcels.plugin.data;
 
+import android.content.Context;
+
 import com.takparcels.plugin.config.RegionConfig;
 import com.takparcels.plugin.model.ParcelRecord;
 
@@ -13,17 +15,18 @@ import java.util.List;
  *   <li>{@code auto}   – the offline file when it is on the device, otherwise the live layer.
  *       The file is checked again on each request, so copying it in later just works.</li>
  * </ul>
+ * With {@code source.sqlite.bundled} the offline file comes from inside the plugin APK.
  */
 public final class Sources {
 
     private Sources() { }
 
-    public static ParcelSource create(RegionConfig cfg) {
+    public static ParcelSource create(Context pluginContext, RegionConfig cfg) {
         switch (cfg.sourceType) {
             case "sqlite":
-                return new SqliteParcelSource(cfg);
+                return new SqliteParcelSource(pluginContext, cfg);
             case "auto":
-                return new Auto(cfg);
+                return new Auto(pluginContext, cfg);
             default:
                 return new ArcGisParcelSource(cfg);
         }
@@ -33,8 +36,8 @@ public final class Sources {
         private final SqliteParcelSource local;
         private final ArcGisParcelSource live;
 
-        Auto(RegionConfig cfg) {
-            local = new SqliteParcelSource(cfg);
+        Auto(Context pluginContext, RegionConfig cfg) {
+            local = new SqliteParcelSource(pluginContext, cfg);
             live = cfg.arcgisUrl != null ? new ArcGisParcelSource(cfg) : null;
         }
 

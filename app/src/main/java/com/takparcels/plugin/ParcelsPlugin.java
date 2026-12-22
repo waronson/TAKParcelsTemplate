@@ -115,7 +115,7 @@ public class ParcelsPlugin implements IPlugin {
 
         try {
             cfg = RegionConfig.load(pluginContext);
-            source = Sources.create(cfg);
+            source = Sources.create(pluginContext, cfg);
         } catch (Exception e) {
             configError = "region.json is missing or invalid: " + e.getMessage();
             Log.e(TAG, configError, e);
@@ -205,7 +205,7 @@ public class ParcelsPlugin implements IPlugin {
         }
 
         // Source setup in the background: newest-service discovery for live layers, opening the
-        // offline file for local data.
+        // offline file for local data (copied out of the APK on first start when bundled).
         final ParcelSource src = source;
         final ParcelLayer startedLayer = layer;
         submit(() -> {

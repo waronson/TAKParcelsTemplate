@@ -46,7 +46,8 @@ public final class RegionConfig {
     public final String discoveryPattern;    // regex with one numeric capture group
     public final int discoveryLayer;
     public final String versionLabel;        // e.g. "{1} roll"
-    public final String sqliteFile;          // file name under atak/tools/parcels/
+    public final String sqliteFile;          // file name under atak/tools/parcels/, or in the APK
+    public final boolean sqliteBundled;      // the file ships inside the APK (assets/parcels/)
 
     // ---- map layer ----
     /** Allowed range for the layer threshold, as scale denominators. */
@@ -131,6 +132,7 @@ public final class RegionConfig {
         discoveryLayer = disc != null ? disc.optInt("layer", 0) : 0;
         versionLabel = ag != null ? opt(ag, "versionLabel") : null;
         sqliteFile = sq != null ? sq.optString("file", id + ".sqlite") : id + ".sqlite";
+        sqliteBundled = sq != null && sq.optBoolean("bundled", false);
 
         JSONObject layer = o.optJSONObject("layer");
         layerMinScale = clampScale(layer != null

@@ -28,6 +28,8 @@ Tools (Python 3 standard library only, run from the repo root):
   display name in ATAK, Java package (their org's reversed domain, e.g.
   `org.orangecountyny.parcels`), point of contact for the README.
 - Do devices have reliable data coverage? (no → offline file matters; see step 4)
+- How do plugins get onto devices? With Intune, or any MDM that only installs apps, offline
+  data should be bundled in the plugin (step 4).
 
 ## 2. Find the data
 
@@ -88,15 +90,21 @@ python3 tools/import_parcels.py --config regions/<id>.json <files or layer URL> 
 python3 tools/new_region.py --check regions/<id>.json --data <id>.sqlite
 ```
 
-`source.type: auto` uses the file when present and live data otherwise. The file goes on
-devices at `atak/tools/parcels/<id>.sqlite` (adb push, MDM, or data package). It contains
-owner names and addresses: never commit it, never put it in the plugin or the tak.gov zip.
+The file contains owner names and addresses: never commit it. It reaches devices one of two ways:
+
+- **On the device** (default): copied to `atak/tools/parcels/<id>.sqlite` (adb push, data
+  package, or an MDM that can copy files). `source.type: auto` uses the file when present and
+  live data otherwise. Refreshing it needs no new plugin.
+- **Bundled in the plugin**: `source.type` `sqlite` plus `source.sqlite.bundled: true`, then
+  `--data <id>.sqlite` in step 5. Nothing to copy, but the data goes to tak.gov in the source
+  zip and is in every APK, and each refresh is a new release. Only bundle when the user says
+  their agency allows that. Read "Parcels inside the plugin" in `docs/BUILD_AND_RELEASE.md`.
 
 ## 5. Generate the project
 
 ```sh
 python3 tools/new_region.py regions/<id>.json --plugin-name <Name> --package <pkg> \
-    --app-name "<Display Name>" --org "<Org>" [--version 1.0]
+    --app-name "<Display Name>" --org "<Org>" [--version 1.0] [--data <id>.sqlite]
 ```
 
 Generates `../<Name>/` with the package renamed, the config installed, ProGuard rules and
@@ -127,6 +135,7 @@ tools/make_takgov_zip.sh ../<Name> --atak 5.9.0 --verify-build /path/to/ATAK-CIV
 
 One zip per ATAK version. Every packaging (1-7) and security (S1-S9) check must be `[ok]`.
 On a `[FAIL]` fix the cause, never the check. A `[warn]` needs a reason the user agrees with.
+With bundled data, check 0 names the database and S4b warns that it goes to tak.gov: confirm it.
 Remind the user:
 - tak.gov's signed build is the only one that loads on official ATAK; upload each zip to
   the third-party plugin pipeline for its ATAK version.

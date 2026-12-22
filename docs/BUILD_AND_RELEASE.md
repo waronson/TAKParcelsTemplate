@@ -68,18 +68,52 @@ also test tak.gov's signed APK before you hand it out.
 - Search by owner surname, by street, by parcel id. Tap a result while zoomed out and with the
   layer off: the map goes to the parcel and highlights it. ✕ clears results and highlight.
 - Enrichment sections appear (if configured). The record link opens (if configured).
-- Offline: put the `.sqlite` in `atak/tools/parcels/`, enable airplane mode, zoom in + search.
+- Offline: put the `.sqlite` in `atak/tools/parcels/` (not needed when bundled), enable
+  airplane mode, zoom in + search.
+- Bundled data: on first start the pane says "Preparing parcel data…" until the database is
+  unpacked, then parcels appear. Restart ATAK: no wait this time. Install an update with newer
+  data over it: the new parcels show. Try it on your slowest device and one low on storage.
 - Plugin reload, ATAK background/foreground, rotate, switch base map.
 
+## Parcels inside the plugin
+
+Set `"type": "sqlite"` and `"sqlite": { "bundled": true }` in the region config to ship the
+offline file inside the APK. Installing the plugin is then all a device needs, which suits
+Intune and other MDMs that install apps but don't copy files.
+
+```sh
+python3 tools/import_parcels.py --config regions/<id>.json <your data> -o <id>.sqlite
+python3 tools/new_region.py regions/<id>.json --data <id>.sqlite --plugin-name <Name> ...
+```
+
+The file lands in `app/src/main/assets/parcels/` of the generated project. Git ignores it, so
+keep your own copy and put it back after a fresh clone; the build stops if it is missing.
+
+- **First start:** Android can't open a database inside an APK, so the plugin copies it to
+  ATAK's private storage. A device needs room for the APK, the unpacked database and 20 MB
+  more. Each plugin update replaces the copy.
+- **Refreshing the data:** write the new file over the old one in the generated project, raise
+  `PLUGIN_VERSION`, and release again through tak.gov. MDMs install only a higher `versionCode`.
+- **Uninstalling the plugin** leaves the copy in ATAK's private storage. Clearing ATAK's app
+  data or uninstalling ATAK removes it.
+- **Who can read it:** the database goes to tak.gov in the source zip, and other apps on a
+  device may be able to read an installed APK. Get your agency's approval first, and leave out
+  fields you don't need: the importer keeps only the ones the region config names.
+- **Upload size:** we don't know tak.gov's limit for the source zip. Try one full-size upload
+  early.
+
 ## Offline data on devices
+
+Without `bundled`, the plugin looks for the file on the device:
 
 ```sh
 python3 tools/import_parcels.py --config regions/<id>.json <your data> -o <id>.sqlite
 adb push <id>.sqlite /sdcard/atak/tools/parcels/<id>.sqlite
 ```
 
-For a fleet, push the file with your MDM (Knox, Intune…) to the same path, or ship it
-in a data package. Re-run the importer when your parcel data is refreshed; no plugin
+For a fleet, use an MDM that can copy files to the same path, or ship it in a data package.
+Intune has no built-in way to copy a file to Android storage that we know of; bundle the data
+instead. Re-run the importer when your parcel data is refreshed; no plugin
 rebuild is needed. The file holds owner names and addresses, so handle it like the
 source data.
 
@@ -92,7 +126,8 @@ tools/make_takgov_zip.sh . --atak 5.9.0 --verify-build /path/to/ATAK-CIV-5.9.0.x
 tools/make_takgov_zip.sh . --atak 5.8.0 --verify-build /path/to/ATAK-CIV-5.8.0.x-SDK
 ```
 
-Each run writes `../<Plugin>-takgov/ATAK<ver>/<Plugin>.zip` (about 100-300 KB), runs the
+Each run writes `../<Plugin>-takgov/ATAK<ver>/<Plugin>.zip` (about 100-300 KB, plus any
+bundled parcel database), runs the
 six packaging checks, and with `--verify-build` builds `assembleCivRelease` from a clean
 extract of the zip and prints the APK's versionCode. Upload each zip to tak.gov's
 third-party plugin pipeline for its ATAK version.

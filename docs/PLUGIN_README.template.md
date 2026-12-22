@@ -70,8 +70,7 @@ DEVELOPER NOTES
   docs/REGION_CONFIG.md.
 - Package: {{PACKAGE}}
 - Offline data: tools/import_parcels.py builds {{SQLITE}} from a shapefile, geodatabase,
-  GeoPackage, KML, GeoJSON or a download of the ArcGIS layer. Copy it to
-  atak/tools/parcels/{{SQLITE}} on the device.
+  GeoPackage, KML, GeoJSON or a download of the ArcGIS layer. {{OFFLINE_USE}}
 - License: GPL-3.0 with a section 7 additional permission for the TAK Software (see
   LICENSE and NOTICE.md); SDK-template-derived files remain under the TAK Software License
   Agreement.

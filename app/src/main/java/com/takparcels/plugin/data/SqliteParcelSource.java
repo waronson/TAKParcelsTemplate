@@ -1,5 +1,6 @@
 package com.takparcels.plugin.data;
 
+import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.util.Log;
@@ -13,14 +14,17 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Offline parcels from a SQLite file built by {@code tools/import_parcels.py} from any data the
  * region has (shapefile, file geodatabase, GeoPackage, KML, GeoJSON, CSV, or a full download of
- * an ArcGIS layer). The file lives on the device at {@code atak/tools/parcels/<file>}, so it can
- * be pushed by MDM, a data package or USB and updated without rebuilding the plugin.
+ * an ArcGIS layer). The file either ships inside the plugin APK (see {@link BundledDatabase}), or
+ * lives on the device at {@code atak/tools/parcels/<file>}, where it can be copied by USB or a
+ * data package and updated without rebuilding the plugin. A bundled plugin ignores the latter, so
+ * every device with the same plugin version has the same parcels.
  *
  * Table layout (schema 1): see tools/import_parcels.py.
  */
@@ -32,24 +36,37 @@ public class SqliteParcelSource implements ParcelSource {
 
     private final RegionConfig cfg;
     private final ParcelFactory factory;
+    private final BundledDatabase bundled;       // null when the file is not in the APK
     private SQLiteDatabase db;
     private double maxDx = 0.05, maxDy = 0.05;   // largest half-extent of any parcel
     private String importedAt;
+    private String bundleError;                  // why the bundled file could not be installed
 
-    public SqliteParcelSource(RegionConfig cfg) {
+    public SqliteParcelSource(Context pluginContext, RegionConfig cfg) {
         this.cfg = cfg;
         this.factory = new ParcelFactory(cfg);
-    }
-
-    /** The expected file location, for status messages. */
-    public File file() {
-        return FileSystemUtils.getItem(DIR + "/" + cfg.sqliteFile);
+        bundled = cfg.sqliteBundled ? new BundledDatabase(pluginContext, cfg.sqliteFile) : null;
     }
 
     @Override
     public synchronized void init() {
         if (db != null) return;
-        File f = file();
+        File f;
+        if (bundled != null) {
+            if (bundleError != null) return;   // don't repeat a failed copy on every request
+            try {
+                f = bundled.install();
+            } catch (InterruptedIOException e) {
+                Log.d(TAG, "stopped while installing the bundled parcels");
+                return;
+            } catch (Exception e) {
+                Log.e(TAG, "cannot install the bundled parcels", e);
+                bundleError = e.getMessage();
+                return;
+            }
+        } else {
+            f = FileSystemUtils.getItem(DIR + "/" + cfg.sqliteFile);
+        }
         if (f == null || !f.isFile()) {
             Log.d(TAG, "no local parcel file at " + f);
             return;
@@ -63,7 +80,9 @@ public class SqliteParcelSource implements ParcelSource {
             Log.d(TAG, "opened " + f + " imported " + importedAt);
         } catch (Exception e) {
             Log.e(TAG, "cannot open " + f, e);
+            if (db != null) db.close();
             db = null;
+            if (bundled != null) bundleError = "The parcel data cannot be opened.";
         }
     }
 
@@ -120,6 +139,7 @@ public class SqliteParcelSource implements ParcelSource {
 
     @Override
     public synchronized void close() {
+        bundleError = null;   // try again on the next start
         if (db != null) {
             db.close();
             db = null;
@@ -146,6 +166,8 @@ public class SqliteParcelSource implements ParcelSource {
     }
 
     private void requireDb() throws Exception {
+        if (db == null && bundled != null) throw new Exception(
+                bundleError != null ? bundleError : "The parcel data is not ready.");
         if (db == null) throw new Exception("No offline parcel file. Copy " + cfg.sqliteFile
                 + " to atak/" + DIR + "/ on this device.");
     }

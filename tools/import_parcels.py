@@ -19,7 +19,9 @@ Examples:
   python3 tools/import_parcels.py --config regions/my-county.json \
       https://gis.example.gov/arcgis/rest/services/Parcels/FeatureServer/0 -o my-county.sqlite
 
-Copy the output to the device at  <sdcard>/atak/tools/parcels/<source.sqlite.file>.
+Then either bundle the output in the plugin (source.sqlite.bundled: new_region.py --data, or -o
+app/src/main/assets/parcels/<source.sqlite.file> in a generated project), or copy it to the device
+at  <sdcard>/atak/tools/parcels/<source.sqlite.file>.
 
 Output schema (version 1), read by SqliteParcelSource.java:
   meta(key TEXT PRIMARY KEY, value TEXT)  schema, imported_at, source, count, max_half_dx, max_half_dy
@@ -419,7 +421,11 @@ def main():
           + (f", {skipped:,} non-polygon features skipped" if skipped else ""))
     if missing:
         print(f"WARNING: the config names fields the data does not have: {', '.join(missing)}")
-    print(f"Copy it to the device: <sdcard>/atak/tools/parcels/{os.path.basename(out)}")
+    if ((cfg.get("source") or {}).get("sqlite") or {}).get("bundled"):
+        print("Bundled data: pass this file to new_region.py --data, or in a generated project put it in\n"
+              "app/src/main/assets/parcels/, raise PLUGIN_VERSION in app/build.gradle and rebuild.")
+    else:
+        print(f"Copy it to the device: <sdcard>/atak/tools/parcels/{os.path.basename(out)}")
 
 
 if __name__ == "__main__":

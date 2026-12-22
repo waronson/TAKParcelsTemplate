@@ -261,7 +261,11 @@ public class ParcelLayer {
             return;
         }
         final Extent view = currentView();
-        if (view == null || !sourceReady) {
+        if (!sourceReady) {
+            setStatus("Preparing parcel data…");
+            return;
+        }
+        if (view == null) {
             setStatus("Loading parcels…");
             return;
         }

@@ -226,7 +226,26 @@ android {
     }
 }
 
+// Parcel data holds owner names and addresses, so it goes into the APK only when region.json asks
+// for it (source.sqlite.bundled), and a plugin that asks for it is never built without it.
+tasks.register('checkBundledData') {
+    def region = file('src/main/assets/region.json')
+    def dataDir = file('src/main/assets/parcels')
+    doLast {
+        def cfg = new groovy.json.JsonSlurper().parse(region, 'UTF-8')
+        def sqlite = cfg.source?.sqlite
+        def want = sqlite?.bundled == true ? [sqlite.file ?: "${cfg.id}.sqlite".toString()] : []
+        def have = (dataDir.list() ?: []) as List
+        if (have.sort() != want)
+            throw new GradleException("app/src/main/assets/parcels must hold " +
+                    (want ? "exactly ${want[0]} (source.sqlite.bundled is true)"
+                          : "nothing (source.sqlite.bundled is not true)") +
+                    ", but it holds ${have ?: 'nothing'}. See docs/BUILD_AND_RELEASE.md.")
+    }
+}
+
 afterEvaluate {
+    tasks.named('preBuild') { dependsOn 'checkBundledData' }
     project.file('proguard-gradle-repackage.txt').text = "-repackageclasses atakplugin.${rootProject.getName()}"
 }
 

@@ -9,11 +9,12 @@
 #
 # Checks 1-6 (packaging) and S1-S9 (security: secrets, URL tokens, local paths/IPs, data and
 # key files, manifest, https, risky code, dependencies, ProGuard) always run, on the zip's
-# contents. --verify-build also runs check 7: extract the zip to a clean folder (no .git),
-# build assembleCivRelease against the SDK, and print the versionCode.
+# contents. A plugin with bundled parcel data (source.sqlite.bundled in region.json) has that one
+# database in the zip, with a warning. --verify-build also runs check 7: extract the zip to a
+# clean folder (no .git), build assembleCivRelease against the SDK, and print the versionCode.
 set -euo pipefail
 
-usage() { sed -n '2,12p' "$0"; exit 1; }
+usage() { sed -n '2,14p' "$0"; exit 1; }
 [ $# -ge 1 ] || usage
 PROJ=$(cd "$1" && pwd); shift
 ATAK=""; SDK=""
@@ -61,7 +62,20 @@ fail=0
 check() { if [ "$2" = ok ]; then echo "  [ok]   $1"; else echo "  [FAIL] $1"; fail=1; fi; }
 echo "Checks:"
 SIZE=$(wc -c < "$ZIP" | tr -d ' ')
-[ "$SIZE" -lt 3000000 ] && check "1 size $(( SIZE / 1024 )) KB" ok || check "1 size $(( SIZE / 1024 )) KB (should be KB, not MB)" bad
+# The parcel database, only when region.json asks for it to be bundled.
+DATA=""
+if grep -qE '"bundled"[[:space:]]*:[[:space:]]*true' "$PROJ/app/src/main/assets/region.json"; then
+  DATA=$(cd "$PROJ" && find app/src/main/assets/parcels -type f 2>/dev/null || true)
+  if [ "$(echo "$DATA" | grep -c '\.sqlite$')" = 1 ] && [ "$(echo "$DATA" | wc -l | tr -d ' ')" = 1 ] \
+      && [ "$(head -c 15 "$PROJ/$DATA")" = "SQLite format 3" ]; then
+    check "0 bundled parcel database $(basename "$DATA"), $(( $(wc -c < "$PROJ/$DATA") / 1048576 )) MB" ok
+  else
+    check "0 source.sqlite.bundled needs exactly one database in app/src/main/assets/parcels (found: ${DATA:-nothing})" bad
+    DATA=""
+  fi
+fi
+if [ -n "$DATA" ]; then check "1 size $(( SIZE / 1048576 )) MB (includes the parcel database)" ok
+else [ "$SIZE" -lt 3000000 ] && check "1 size $(( SIZE / 1024 )) KB" ok || check "1 size $(( SIZE / 1024 )) KB (should be KB, not MB)" bad; fi
 [ -z "$(zipinfo -1 "$ZIP" | grep -v "^$NAME/" || true)" ] && check "2 single root folder $NAME/" ok || check "2 paths outside $NAME/" bad
 zipinfo -1 "$ZIP" | grep "gradle/wrapper/gradle-wrapper.jar" >/dev/null && check "3 gradle-wrapper.jar present" ok || check "3 gradle-wrapper.jar missing" bad
 [ -z "$(zipinfo -1 "$ZIP" | grep -E '(libs/|takdev)' || true)" ] && check "4 no libs/ or takdev" ok || check "4 libs/ or takdev included" bad
@@ -95,11 +109,13 @@ H=$(hits '/Users/[A-Za-z]|/home/[a-z]|C:\\\\Users|\b(10\.[0-9]+|192\.168|172\.(1
 H=$(hits '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' 'noreply|example\.(com|gov|org)|@string|@style|@color|@drawable|@id|@layout|@xml|@Override|@interface|android:')
 [ -z "$H" ] || { echo "$H" | sed 's/^/         /'; warn "S3b e-mail addresses in the zip (above): intended?"; }
 
-# S4 data files: parcel data (owner names/addresses) must never ride along in source
+# S4 data files: parcel data (owner names/addresses) rides along only when bundling was asked for
 H=$(cd "$S" && find . -type f \( -iname '*.sqlite' -o -iname '*.db' -o -iname '*.gpkg' -o -iname '*.kml' -o -iname '*.kmz' \
       -o -iname '*.shp' -o -iname '*.dbf' -o -iname '*.geojson' -o -iname '*.csv' -o -iname '*.jks' -o -iname '*.p12' \
-      -o -iname '*.keystore' -o -iname '*.pem' -o -iname '*.apk' \) || true)
-[ -z "$H" ] && check "S4 no data/keystore/APK files" ok || { echo "$H" | sed 's/^/         /'; check "S4 data or key files included (above)" bad; }
+      -o -iname '*.keystore' -o -iname '*.pem' -o -iname '*.apk' \) | grep -vxF "./${DATA:-none}" || true)
+[ -z "$H" ] && check "S4 no ${DATA:+other }data/keystore/APK files" ok || { echo "$H" | sed 's/^/         /'; check "S4 data or key files included (above)" bad; }
+
+[ -z "$DATA" ] || warn "S4b $DATA goes to tak.gov and into the APK. It holds whatever the parcel data holds (owner names, addresses): does your agency allow that?"
 
 # S5 manifest: permissions, backup, cleartext, debuggable, exported components
 M="$S/app/src/main/AndroidManifest.xml"

@@ -61,7 +61,7 @@ The Java code never mentions a county, a field name or a URL.
     },
     "versionLabel": "{1} roll"
   },
-  "sqlite": { "file": "orange-ny.sqlite" }
+  "sqlite": { "file": "orange-ny.sqlite", "bundled": false }
 }
 ```
 
@@ -74,6 +74,7 @@ The Java code never mentions a county, a field name or a URL.
 - `arcgis.maxRecords`: parcels per map-view load (lowered automatically to the server's `maxRecordCount`).
 - `arcgis.discovery`: optional. For regions that publish a new service each year. The plugin lists `folderUrl`, picks the service whose name matches `servicePattern` with the highest number in its `(\d+)` group, and switches to it if it's public. `{1}` in `versionLabel` is that number, shown in the status line.
 - `sqlite.file`: file name the plugin looks for in `atak/tools/parcels/` on the device. Default `<id>.sqlite`. Build it with `tools/import_parcels.py`. The offline file has no per-load cap: every parcel in view is drawn, so `layer.minScale` is what limits how many that is.
+- `sqlite.bundled`: `true` ships the offline file inside the plugin APK, so there is nothing to copy to devices. Default `false`. Use it with `"type": "sqlite"`. The file goes in `app/src/main/assets/parcels/` of the generated project (`new_region.py --data` puts it there), and `atak/tools/parcels/` is ignored. With `auto`, live data is used only if the device can't unpack the bundled file. See [Parcels inside the plugin](BUILD_AND_RELEASE.md#parcels-inside-the-plugin).
 
 ## layer
 
