@@ -3,6 +3,7 @@ package com.takparcels.plugin.model;
 import org.json.JSONObject;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * One parcel, in region-neutral terms. Every text field may be null when the region's data
@@ -12,6 +13,8 @@ import java.util.List;
  * Geometry is a single outer ring of [lat, lng] pairs (WGS84).
  */
 public class ParcelRecord {
+
+    private static final Pattern NOT_IN_KEY = Pattern.compile("[^A-Za-z0-9_.-]+");
 
     public final String id;               // parcel number (SBL, APN, PIN, ...)
     public final String zone;             // optional disambiguator when ids repeat (e.g. SWIS)
@@ -31,6 +34,7 @@ public class ParcelRecord {
     public final JSONObject attributes;
     private final List<double[]> ring;
     private final String shapeHash;
+    private String mapKey;                // made on first use
 
     public ParcelRecord(String id, String zone, String owner, String siteAddress,
                         String mailAddress, String mailCityStateZip, double acres,
@@ -63,7 +67,7 @@ public class ParcelRecord {
     /** Stable key for a parcel: zone + id with whitespace stripped, or its shape if it has no id. */
     public String key() {
         String base = (zone != null ? zone + "_" : "") + (id != null ? id : "");
-        base = base.replaceAll("[^A-Za-z0-9_.-]+", "");
+        base = NOT_IN_KEY.matcher(base).replaceAll("");
         return id == null || base.isEmpty() ? base + "shape" + shapeHash : base;
     }
 
@@ -72,7 +76,9 @@ public class ParcelRecord {
      * the shape tells them apart, and it is the same each time the feature is loaded.
      */
     public String mapKey() {
-        return key() + "~" + shapeHash;
+        String k = mapKey;
+        if (k == null) mapKey = k = key() + "~" + shapeHash;
+        return k;
     }
 
     private static String hash(List<double[]> ring) {

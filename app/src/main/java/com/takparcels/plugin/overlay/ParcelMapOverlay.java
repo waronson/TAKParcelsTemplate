@@ -1,25 +1,36 @@
 package com.takparcels.plugin.overlay;
 
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import com.atakmap.android.maps.MapGroup;
 import com.atakmap.android.maps.MapItem;
+import com.atakmap.android.maps.MapTextFormat;
 import com.atakmap.android.maps.MapView;
 import com.atakmap.android.maps.Marker;
 import com.atakmap.android.maps.Polyline;
 import com.atakmap.coremap.maps.coords.GeoPoint;
+import com.atakmap.map.layer.opengl.GLLayerFactory;
+import com.atakmap.map.opengl.GLMapSurface;
+import com.atakmap.map.opengl.GLMapView;
 
 import com.takparcels.plugin.config.RegionConfig;
 import com.takparcels.plugin.data.ParcelFactory;
 import com.takparcels.plugin.model.ParcelRecord;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Draws parcels on the ATAK map: an outline plus a tappable center dot labeled with the owner.
@@ -28,9 +39,12 @@ import java.util.Map;
  * The selected parcel ({@link #select}) is highlighted and stays drawn even when the layer is
  * off or zoomed out.
  *
- * Map changes run through postOnActive, i.e. on the UI thread and only while ATAK is in the
- * foreground. Only parcels that enter or leave are touched, in small batches, so panning neither
- * flickers nor blocks the UI.
+ * Everything that can be prepared is prepared on a worker thread. The UI thread only adds and
+ * removes finished map items (through postOnActive, i.e. while ATAK is in the foreground), and
+ * only for a few milliseconds per frame, so the map keeps moving smoothly under the finger.
+ *
+ * The owner names ({@link OwnerLabels}) and the parts of outlines that are behind 3D buildings
+ * ({@link HiddenOutlines}) are drawn separately, because buildings cover ordinary map items.
  */
 public class ParcelMapOverlay {
 
@@ -51,14 +65,20 @@ public class ParcelMapOverlay {
     private static final int HIT_FILL = 0x03FFFFFF;
     private static final int SELECTED_FILL = 0x3300E5FF;
 
-    /** Parcels added per UI-thread turn. */
-    private static final int BATCH = 150;
+    /** Time the UI thread spends on map items at once, and the pause before it continues. */
+    private static final long SLICE_NANOS = 4_000_000;
+    private static final long PAUSE_MS = 16;
 
-    /** One parcel on the map. */
+    /** Ignore terrain updates that move the outlines by less than this. */
+    private static final double TERRAIN_STEP_METERS = 0.5;
+
+    /** One parcel with its map items. */
     private static final class Drawn {
         final ParcelRecord parcel;
         final List<MapItem> items = new ArrayList<>(2);
         Marker dot;
+        OwnerLabels.Label label;
+        boolean removed;   // was on the map before; ATAK items are not put back
 
         Drawn(ParcelRecord parcel) {
             this.parcel = parcel;
@@ -69,22 +89,45 @@ public class ParcelMapOverlay {
     private final RegionConfig cfg;
     private final MapGroup layerGroup;
     private final MapGroup selectedGroup;
+    private final HiddenOutlines hiddenOutlines;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
+    // UI thread only
     /** What the layer should show, by {@link ParcelRecord#mapKey()}. */
-    private Map<String, ParcelRecord> wanted = new LinkedHashMap<>();
+    private Map<String, Drawn> wanted = Collections.emptyMap();
     /** What the layer shows now. */
     private final Map<String, Drawn> drawn = new HashMap<>();
+    private final Deque<String> toAdd = new ArrayDeque<>();
+    private final Deque<String> toRemove = new ArrayDeque<>();
     private ParcelRecord selected;
     private Drawn selectedDrawn;
-    private double labelResolution = Marker.DEFAULT_MAX_LABEL_RENDER_RESOLUTION;
-    private boolean syncQueued;
-    private boolean disposed;
+    private boolean filled;         // false when the layer was last told to be empty
+    private boolean sliceQueued;
+
+    // Shared
+    private volatile int generation;   // bumped to make parcels in preparation stale
+    private volatile double labelResolution = Marker.DEFAULT_MAX_LABEL_RENDER_RESOLUTION;
+    private volatile boolean disposed;
+    private GLMapView glMap;           // null: not ready, so markers show the names themselves
+
+    // Worker thread only
+    private Map<String, Drawn> prepared = Collections.emptyMap();
+    private Drawn preparedSelection;
+    private OwnerLabels labels;
+    private double[] layerSegments = new double[0];
+    private double[] selectedSegments = new double[0];
 
     public ParcelMapOverlay(MapView mapView, RegionConfig cfg) {
         this.mapView = mapView;
         this.cfg = cfg;
         layerGroup = group(cfg.shortName + " Parcels");
         selectedGroup = group(cfg.shortName + " Selected Parcel");
+        hiddenOutlines = new HiddenOutlines(cfg.shortName + " Parcels behind buildings",
+                () -> onWorker(this::followTerrain));
+        GLLayerFactory.register(HiddenOutlines.SPI);
+        // First among the points: after the buildings, before ATAK's icons.
+        mapView.addLayer(MapView.RenderStack.POINT_OVERLAYS, 0, hiddenOutlines);
     }
 
     private MapGroup group(String name) {
@@ -96,61 +139,106 @@ public class ParcelMapOverlay {
         return g;
     }
 
+    private void onWorker(Runnable task) {
+        try {
+            worker.execute(() -> {
+                try {
+                    task.run();
+                } catch (RuntimeException e) {
+                    Log.e(TAG, "could not prepare parcels", e);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            Log.d(TAG, "overlay is gone, task dropped");
+        }
+    }
+
+    private synchronized GLMapView glMap() {
+        if (glMap == null) {
+            GLMapSurface surface = mapView.getGLSurface();
+            glMap = surface != null ? surface.getGLMapView() : null;
+        }
+        return glMap;
+    }
+
     // ---- parcel layer (UI thread) ------------------------------------------------------------
 
     /** Shows exactly these parcels in the layer. */
     public void setParcels(List<ParcelRecord> parcels) {
-        Map<String, ParcelRecord> next = new LinkedHashMap<>();
-        for (ParcelRecord p : parcels) next.put(p.mapKey(), p);
-        wanted = next;
-        queueSync();
+        filled = true;
+        final int gen = ++generation;
+        onWorker(() -> prepare(gen, parcels));
     }
 
     public void clearParcels() {
-        if (wanted.isEmpty() && drawn.isEmpty()) return;
-        wanted = new LinkedHashMap<>();
-        queueSync();
+        if (!filled) return;
+        filled = false;
+        generation++;
+        wanted = Collections.emptyMap();
+        plan();
+        onWorker(() -> {
+            prepared = Collections.emptyMap();
+            refreshLabels();
+            refreshOutlines();
+        });
     }
 
     /** Owner names show when the map is closer than this many meters per pixel. */
     public void setLabelResolution(double metersPerPixel) {
         if (!(metersPerPixel > 0) || metersPerPixel == labelResolution) return;
         labelResolution = metersPerPixel;
+        onWorker(this::refreshLabels);
         for (Drawn d : drawn.values()) {
-            if (d.dot != null) d.dot.setMetaDouble("maxLabelRenderResolution", metersPerPixel);
+            if (d.dot != null && d.label == null) {
+                d.dot.setMetaDouble("maxLabelRenderResolution", metersPerPixel);
+            }
         }
     }
 
-    private void queueSync() {
-        if (syncQueued || disposed) return;
-        syncQueued = true;
-        mapView.postOnActive(() -> {
-            syncQueued = false;
-            sync();
-        });
-    }
-
-    /** Moves the map one step closer to {@link #wanted}, and queues the next step if needed. */
-    private void sync() {
-        if (disposed) return;
+    /** Works out what to add and remove, and starts doing it. */
+    private void plan() {
         // The selected parcel has its own items, so the layer leaves it out.
         String skip = selected != null ? selected.mapKey() : null;
-        for (Iterator<Map.Entry<String, Drawn>> it = drawn.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<String, Drawn> e = it.next();
-            if (!wanted.containsKey(e.getKey()) || e.getKey().equals(skip)) {
-                remove(layerGroup, e.getValue());
-                it.remove();
-            }
+        toAdd.clear();
+        toRemove.clear();
+        for (String key : wanted.keySet()) {
+            if (!drawn.containsKey(key) && !key.equals(skip)) toAdd.add(key);
         }
-        int added = 0;
-        for (Map.Entry<String, ParcelRecord> e : wanted.entrySet()) {
-            if (drawn.containsKey(e.getKey()) || e.getKey().equals(skip)) continue;
-            if (added++ == BATCH) {
-                queueSync();
+        for (String key : drawn.keySet()) {
+            if (!wanted.containsKey(key) || key.equals(skip)) toRemove.add(key);
+        }
+        queueSlice(0);
+    }
+
+    private void queueSlice(long delay) {
+        if (sliceQueued || disposed || (toAdd.isEmpty() && toRemove.isEmpty())) return;
+        sliceQueued = true;
+        Runnable slice = () -> mapView.postOnActive(() -> {
+            sliceQueued = false;
+            slice();
+        });
+        if (delay > 0) main.postDelayed(slice, delay);
+        else slice.run();
+    }
+
+    /** Adds and removes map items until the time is up, then continues after a pause. */
+    private void slice() {
+        if (disposed) return;
+        long start = System.nanoTime();
+        do {
+            String key;
+            if ((key = toAdd.poll()) != null) {
+                Drawn d = wanted.get(key);
+                if (d.removed) d = build(d.parcel, key, false);
+                addTo(layerGroup, d);
+                drawn.put(key, d);
+            } else if ((key = toRemove.poll()) != null) {
+                removeFrom(layerGroup, drawn.remove(key));
+            } else {
                 return;
             }
-            drawn.put(e.getKey(), draw(layerGroup, e.getValue(), e.getKey(), false));
-        }
+        } while (System.nanoTime() - start < SLICE_NANOS);
+        queueSlice(PAUSE_MS);
     }
 
     // ---- selected parcel (UI thread) ---------------------------------------------------------
@@ -159,39 +247,123 @@ public class ParcelMapOverlay {
     public void select(ParcelRecord p) {
         if (p == selected) return;
         selected = p;
+        final Drawn next = p != null ? build(p, p.mapKey(), true) : null;
         mapView.postOnActive(() -> {
             if (disposed || p != selected) return;   // replaced by a later selection
-            if (selectedDrawn != null) remove(selectedGroup, selectedDrawn);
-            selectedDrawn = p != null ? draw(selectedGroup, p, p.mapKey(), true) : null;
+            if (selectedDrawn != null) removeFrom(selectedGroup, selectedDrawn);
+            selectedDrawn = next;
+            if (next != null) addTo(selectedGroup, next);
         });
-        queueSync();   // the layer takes back the old selection and drops the new one
+        plan();   // the layer takes back the old selection and drops the new one
+        onWorker(() -> {
+            preparedSelection = next;
+            refreshLabels();
+            refreshOutlines();
+        });
     }
 
     public boolean hasSelection() {
         return selected != null;
     }
 
+    // ---- preparation (worker thread) ---------------------------------------------------------
+
+    private void prepare(final int gen, List<ParcelRecord> parcels) {
+        final Map<String, Drawn> next = new LinkedHashMap<>();
+        for (ParcelRecord p : parcels) {
+            if (gen != generation) return;   // the map has moved on
+            String key = p.mapKey();
+            Drawn d = prepared.get(key);
+            next.put(key, d != null ? d : build(p, key, false));
+        }
+        prepared = next;
+        main.post(() -> {
+            if (gen != generation || disposed) return;
+            wanted = next;
+            plan();
+        });
+        refreshLabels();
+        refreshOutlines();
+    }
+
+    private String preparedSelectionKey() {
+        return preparedSelection != null ? preparedSelection.parcel.mapKey() : null;
+    }
+
+    private void refreshLabels() {
+        GLMapView gl = glMap();
+        if (gl == null || disposed) return;
+        if (labels == null) labels = new OwnerLabels(gl.getLabelManager());
+        String skip = preparedSelectionKey();
+        Map<String, OwnerLabels.Label> show = new HashMap<>();
+        for (Map.Entry<String, Drawn> e : prepared.entrySet()) {
+            OwnerLabels.Label l = e.getValue().label;
+            if (l != null && !e.getKey().equals(skip)) show.put(e.getKey(), l);
+        }
+        if (skip != null && preparedSelection.label != null) {
+            show.put(SELECTED_PREFIX + skip, preparedSelection.label);
+        }
+        labels.show(show, labelResolution);
+        gl.requestRefresh();
+    }
+
+    private void refreshOutlines() {
+        if (glMap() == null || disposed) return;
+        String skip = preparedSelectionKey();
+        List<List<double[]>> rings = new ArrayList<>(prepared.size());
+        for (Map.Entry<String, Drawn> e : prepared.entrySet()) {
+            if (!e.getKey().equals(skip)) rings.add(e.getValue().parcel.getRing());
+        }
+        layerSegments = OutlineGeometry.segments(rings);
+        selectedSegments = skip == null ? new double[0] : OutlineGeometry.segments(
+                Collections.singletonList(preparedSelection.parcel.getRing()));
+        drapeOutlines(true);
+    }
+
+    /** The terrain on screen changed, for example because more detail was loaded. */
+    private void followTerrain() {
+        if (glMap() != null && !disposed) drapeOutlines(false);
+    }
+
+    private void drapeOutlines(boolean always) {
+        GLMapView gl = glMap();
+        int terrain = gl.getTerrainVersion();
+        double change = Math.max(OutlineGeometry.drape(layerSegments, gl::getTerrainMeshElevation),
+                OutlineGeometry.drape(selectedSegments, gl::getTerrainMeshElevation));
+        if (!always && change < TERRAIN_STEP_METERS) {
+            hiddenOutlines.terrainChecked(terrain);
+            return;
+        }
+        List<HiddenOutlines.Chunk> chunks = new ArrayList<>();
+        HiddenOutlines.addChunks(chunks, layerSegments, LINE_COLOR, LINE_WEIGHT);
+        HiddenOutlines.addChunks(chunks, selectedSegments, SELECTED_COLOR, SELECTED_WEIGHT);
+        hiddenOutlines.show(chunks, terrain);
+        gl.requestRefresh();
+    }
+
     // ---- map items ---------------------------------------------------------------------------
 
-    private Drawn draw(MapGroup group, ParcelRecord p, String key, boolean highlight) {
+    /** Makes a parcel's map items without adding them to the map. Any thread. */
+    private Drawn build(ParcelRecord p, String key, boolean highlight) {
         Drawn d = new Drawn(p);
         List<double[]> ring = p.getRing();
         if (ring == null || ring.size() < 3) return d;
         String prefix = highlight ? SELECTED_PREFIX : "";
-        String remarks = buildRemarks(cfg, p);
+        String lineUid = prefix + LINE_PREFIX + key;
+        String name = ownerLabel(p);
+        // Only the selected parcel is ever opened, so only it needs the full text.
+        String remarks = highlight ? buildRemarks(cfg, p) : null;
 
         // --- boundary outline ---
-        List<double[]> closed = new ArrayList<>(ring);
-        double[] first = closed.get(0);
-        double[] last = closed.get(closed.size() - 1);
-        if (first[0] != last[0] || first[1] != last[1]) {
-            closed.add(new double[]{first[0], first[1]});
+        double[] first = ring.get(0);
+        double[] last = ring.get(ring.size() - 1);
+        boolean open = first[0] != last[0] || first[1] != last[1];
+        GeoPoint[] pts = new GeoPoint[ring.size() + (open ? 1 : 0)];
+        for (int i = 0; i < pts.length; i++) {
+            double[] c = ring.get(i % ring.size());
+            pts[i] = new GeoPoint(c[0], c[1]);
         }
-        GeoPoint[] pts = new GeoPoint[closed.size()];
-        for (int i = 0; i < closed.size(); i++) {
-            pts[i] = new GeoPoint(closed.get(i)[0], closed.get(i)[1]);
-        }
-        Polyline line = new Polyline(prefix + LINE_PREFIX + key);
+        Polyline line = new Polyline(lineUid);
         line.setPoints(pts);
         // Filled + closed so a tap ANYWHERE inside the parcel hit-tests to this shape, not just
         // its boundary line.
@@ -200,42 +372,55 @@ public class ParcelMapOverlay {
         line.setStrokeColor(highlight ? SELECTED_COLOR : LINE_COLOR);
         line.setStrokeWeight(highlight ? SELECTED_WEIGHT : LINE_WEIGHT);
         line.setFillColor(highlight ? SELECTED_FILL : HIT_FILL);
+        // When a tap hits several items, ATAK lists them by title. Without one, a shape is
+        // listed by its uid.
+        line.setTitle(name);
         line.setMetaString("callsign", parcelCallsign(p));
-        line.setMetaString("remarks", remarks);
-        add(group, d, line);
+        finish(d, line, remarks);
 
         // --- center dot (tappable), labeled with the owner name ---
         double[] c = p.getCentroid();
         if (c != null) {
             Marker dot = new Marker(new GeoPoint(c[0], c[1]), prefix + DOT_PREFIX + key);
             dot.setType("b-m-p-s-m");   // generic spot marker
-            dot.setMetaString("callsign", ownerLabel(p));
-            dot.setTitle(ownerLabel(p));
+            dot.setMetaString("callsign", name);
+            dot.setTitle(name);
             dot.setMetaString("how", "m-g");
-            dot.setMetaString("remarks", remarks);
+            // Tells ATAK that both belong together, so that list has one entry per parcel.
+            dot.setMetaString("shapeUID", lineUid);
             dot.setMetaInteger("color", DOT_COLOR);
-            if (highlight) {
+            if (glMap() != null) {
+                dot.setTextRenderFlag(Marker.TEXT_STATE_NEVER_SHOW);
+                d.label = new OwnerLabels.Label(name, c[0], c[1], highlight,
+                        new MapTextFormat(dot.getLabelTypeface(), dot.getLabelTextSize()),
+                        dot.getTextColor());
+            } else if (highlight) {
                 dot.setTextRenderFlag(Marker.TEXT_STATE_ALWAYS_SHOW);
             } else {
                 dot.setTextRenderFlag(Marker.TEXT_STATE_DEFAULT);
                 dot.setMetaDouble("maxLabelRenderResolution", labelResolution);
             }
-            add(group, d, dot);
+            finish(d, dot, remarks);
             d.dot = dot;
         }
         return d;
     }
 
-    private static void add(MapGroup group, Drawn d, MapItem item) {
+    private static void finish(Drawn d, MapItem item, String remarks) {
+        if (remarks != null) item.setMetaString("remarks", remarks);
         item.setMetaBoolean("movable", false);
         item.setMetaBoolean("editable", false);
         item.setMetaBoolean("removable", true);
         item.setMetaBoolean("addToObjList", false);
-        group.addItem(item);
         d.items.add(item);
     }
 
-    private static void remove(MapGroup group, Drawn d) {
+    private static void addTo(MapGroup group, Drawn d) {
+        for (MapItem item : d.items) group.addItem(item);
+    }
+
+    private static void removeFrom(MapGroup group, Drawn d) {
+        d.removed = true;
         for (MapItem item : d.items) group.removeItem(item);
     }
 
@@ -255,13 +440,24 @@ public class ParcelMapOverlay {
 
     public void dispose() {
         disposed = true;
+        generation++;
+        main.removeCallbacksAndMessages(null);
+        mapView.removeLayer(MapView.RenderStack.POINT_OVERLAYS, hiddenOutlines);
+        GLLayerFactory.unregister(HiddenOutlines.SPI);
+        onWorker(() -> {
+            if (labels != null) labels.clear();
+            prepared = Collections.emptyMap();
+        });
+        worker.shutdown();   // still runs the cleanup above
         for (MapGroup g : new MapGroup[]{layerGroup, selectedGroup}) {
             g.clearItems();
             MapGroup parent = g.getParentGroup();
             if (parent != null) parent.removeGroup(g);
         }
         drawn.clear();
-        wanted.clear();
+        wanted = Collections.emptyMap();
+        toAdd.clear();
+        toRemove.clear();
         selected = null;
         selectedDrawn = null;
         Log.d(TAG, "removed parcel overlay");

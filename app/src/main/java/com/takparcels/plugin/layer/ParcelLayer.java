@@ -27,8 +27,9 @@ import java.util.concurrent.Executors;
  * the threshold scale, it keeps the parcels around the current view loaded; otherwise it draws
  * nothing and queries nothing.
  *
- * All state is touched on the UI thread only. Queries run on one background thread, and a result
- * is dropped if the layer was switched off, zoomed out or moved on while it was loading.
+ * All state is touched on the UI thread only. Finding the area on screen and querying it run on
+ * background threads, and a result is dropped if the layer was switched off, zoomed out or moved
+ * on in the meantime.
  */
 public class ParcelLayer {
 
@@ -62,6 +63,8 @@ public class ParcelLayer {
     private final ParcelsMapOverlayRow row;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
+    // Separate from the loader, so a slow query does not delay noticing that the map moved on.
+    private final ExecutorService locator = Executors.newSingleThreadExecutor();
 
     private boolean started;
     private boolean sourceReady;
@@ -74,6 +77,7 @@ public class ParcelLayer {
     private Extent lastView;            // view the drawn parcels were loaded for
     private Extent pending;             // what is being loaded now, or null
     private volatile int generation;    // bumped to make a running or queued load stale
+    private int locating;               // bumped to make a running search for the view stale
     private volatile long movingSince;  // 0 when no refresh is scheduled
 
     // Anonymous classes, not lambdas, for ATAK interfaces: the SDK warns that lambdas can break
@@ -149,6 +153,8 @@ public class ParcelLayer {
         mapView.getMapOverlayManager().removeOverlay(row);
         main.removeCallbacksAndMessages(null);
         generation++;
+        locating++;
+        locator.shutdownNow();
         loader.shutdownNow();
     }
 
@@ -260,11 +266,24 @@ public class ParcelLayer {
             setStatus("Zoom in past " + formatScale(threshold) + " to see parcels.");
             return;
         }
-        final Extent view = currentView();
         if (!sourceReady) {
             setStatus("Preparing parcel data…");
             return;
         }
+        final int w = mapView.getWidth(), h = mapView.getHeight();
+        final double resolution = mapView.getMapResolution();
+        final int search = ++locating;
+        // Each corner is a ray cast against the terrain, too slow for the UI thread.
+        locator.execute(() -> {
+            final Extent view = currentView(w, h, resolution);
+            main.post(() -> {
+                if (search == locating) loadFor(view);
+            });
+        });
+    }
+
+    /** Loads the parcels for this view, unless they are there or on their way. */
+    private void loadFor(final Extent view) {
         if (view == null) {
             setStatus("Loading parcels…");
             return;
@@ -344,16 +363,18 @@ public class ParcelLayer {
 
     private void unload() {
         generation++;
+        locating++;
         pending = null;
         loaded = null;
         lastView = null;
         overlay.clearParcels();
     }
 
-    /** The area on screen, limited in reach when the map is tilted; null if not known yet. */
-    private Extent currentView() {
-        int w = mapView.getWidth(), h = mapView.getHeight();
-        double resolution = mapView.getMapResolution();
+    /**
+     * The area on screen, limited in reach when the map is tilted; null if not known yet.
+     * Background thread.
+     */
+    private Extent currentView(int w, int h, double resolution) {
         if (w <= 0 || h <= 0 || !(resolution > 0)) return null;
         double[] center = ground(w / 2f, h / 2f);
         if (center == null) return null;

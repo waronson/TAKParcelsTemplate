@@ -59,8 +59,11 @@ also test tak.gov's signed APK before you hand it out.
   obfuscated, so it cannot show a toggle that breaks in release builds.
 - Zoom: parcels appear past the threshold shown in the plugin pane and disappear when zoomed
   out. "Use current zoom" and "Reset" change it. Owner names appear closer in.
-- Pan and follow-me: parcels load as the map moves, without flicker. Tilt the map (3D) and
-  check that it stays responsive.
+- Pan and follow-me: parcels load as the map moves, without flicker, and the map never stops
+  under your finger. Tilt the map (3D) and check that it stays responsive.
+- 3D buildings (if your maps have them): outlines and owner names stay visible in front of the
+  buildings, from straight above and tilted. ATAK's own icons still draw over the outlines.
+- Tap a boundary between two parcels: the list shows each parcel once, by owner name.
 - Live: zoom to a dense area (more parcels than one request returns → "Zoom in" warning).
 - Offline: on a tablet, zoom out to just inside the threshold in the densest area; there is no
   cap, so check that the map stays responsive.
