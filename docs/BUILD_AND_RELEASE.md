@@ -102,6 +102,31 @@ keep your own copy and put it back after a fresh clone; the build stops if it is
 - **Upload size:** we don't know tak.gov's limit for the source zip. Try one full-size upload
   early.
 
+## Texas counties in one step
+
+`tools/build_texas_county.py` does everything above for one Texas county: it downloads the
+county from the state's parcel service (`regions/texas.json`), generates `../<County>Parcels`
+with the data inside, and builds the APK.
+
+```sh
+python3 tools/build_texas_county.py 48453                                 # FIPS code: Travis County
+python3 tools/build_texas_county.py 48453 --replace --plugin-version 1.1  # refresh the data later
+python3 tools/build_texas_county.py 48453 --reuse-data --replace          # rebuild, no download
+```
+
+- It finds the ATAK SDK, Android SDK and JDK by itself, or takes `--atak-sdk`, `--android-sdk`
+  and `--java-home`. It never installs any of them.
+- Set `--package` to your organization's own before the first release, then keep it: Android
+  treats another package as another plugin.
+- `--replace` deletes the generated project, with any changes made in it. It refuses a folder
+  that is a git repository or another county's project.
+- It stops if the database is over 200 MB (`--max-mb`). The biggest counties will be.
+- The download stays in `build/texas/<code>/`, which git ignores. It holds owner names and
+  addresses.
+
+The APK it builds is for the SDK's developer ATAK, like any local build. Release through
+tak.gov as below.
+
 ## Offline data on devices
 
 Without `bundled`, the plugin looks for the file on the device:

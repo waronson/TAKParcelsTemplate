@@ -17,6 +17,7 @@ Tools (Python 3 standard library only, run from the repo root):
 | `tools/probe_arcgis.py` | search ArcGIS Online, list a server's services/layers, check a layer is public, show fields + samples, suggest a mapping, `--write` a draft config |
 | `tools/import_parcels.py` | `--inspect` any data file's fields; build the offline `.sqlite` from files or a whole ArcGIS layer |
 | `tools/new_region.py` | `--check` a config against the live layers (and `--data` file); generate the renamed project |
+| `tools/build_texas_county.py` | Texas only: county FIPS code in, bundled-data APK out (runs the tools above, `regions/texas.json`) |
 | `tools/make_takgov_zip.sh` | tak.gov zip + packaging checks 1-6 + security checks S1-S9, `--verify-build` = clean release build |
 
 ## 1. Ask for the basics (one message)

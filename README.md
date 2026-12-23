@@ -94,7 +94,7 @@ generating the project, building, and the release zip.
 ```
 app/                       ATAK plugin (Java); region.json lives in app/src/main/assets/
 regions/                   region configs (sullivan-ny.json = full example)
-tools/                     probe, importer, generator, tak.gov zip + checks
+tools/                     probe, importer, generator, Texas county build, tak.gov zip + checks
 docs/                      config reference, build/release guide, generated README template
 .claude/skills/            Claude Code skill
 ```

@@ -180,6 +180,8 @@ def read_arcgis(url, where="1=1"):
             yield from emit(feats)
             offset += len(feats)
             print(f"  {min(offset, total):,}/{total:,}", file=sys.stderr, end="\r")
+        if offset < total:
+            sys.exit(f"\n{url} sent only {offset:,} of {total:,} features. No database was made; try again.")
     else:  # old servers: page by object id
         ids = sorted(_get_json(url + "/query", {"where": where, "returnIdsOnly": "true",
                                                  "f": "json"}).get("objectIds") or [])
