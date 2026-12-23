@@ -93,7 +93,7 @@
             android:padding="10dp"
             android:layout_marginBottom="10dp" />
 
-        <!-- Parcel layer: status and zoom threshold. It is switched on in Overlay Manager. -->
+        <!-- Parcel layer status. It is switched on in Overlay Manager. -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -110,42 +110,7 @@
             android:text=""
             android:textColor="#AAAAAA"
             android:textSize="13sp"
-            android:layout_marginBottom="6dp" />
-
-        <TextView
-            android:id="@+id/txt_threshold"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text=""
-            android:textColor="@color/white"
-            android:textSize="14sp"
-            android:layout_marginBottom="4dp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:layout_marginBottom="12dp">
-
-            <Button
-                android:id="@+id/btn_threshold_set"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/threshold_set"
-                android:textAllCaps="false"
-                style="@style/darkButton"
-                android:layout_marginRight="4dp" />
-
-            <!-- Shown only when this device overrides the region's default -->
-            <Button
-                android:id="@+id/btn_threshold_reset"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/threshold_reset"
-                android:textAllCaps="false"
-                style="@style/darkButton"
-                android:visibility="gone" />
-        </LinearLayout>
+            android:layout_marginBottom="12dp" />
 
         <!-- Section header -->
         <TextView

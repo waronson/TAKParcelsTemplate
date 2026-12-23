@@ -79,27 +79,31 @@ The Java code never mentions a county, a field name or a URL.
 ## layer
 
 ```json
-"layer": { "minScale": 10000 }
+"layer": { "minScale": 15000 }
 ```
 
 The plugin adds one row, "*shortName* Parcels", to ATAK's Overlay Manager. While it is
 switched on, parcels show whenever the map is zoomed in past `1:minScale`, and load as the map
 moves. Zoomed out further, or switched off, nothing is drawn or queried.
 
-- `minScale`: whole number from 500 to 50000. Default `10000` (1:10,000). A bigger number
+- `minScale`: whole number from 500 to 50000. Default `15000` (1:15,000). A bigger number
   shows parcels from further out, and loads many more of them: the count grows with the square.
 
 | `minScale` | Quarter-acre lot on screen | Parcels in view, phone | 10" tablet |
 |---|---|---|---|
 | 5000 | 6 mm | ~180 | ~500 |
 | 10000 | 3 mm | ~730 | ~2,000 |
+| 15000 | 2 mm | ~1,600 | ~4,500 |
 | 25000 | 1.3 mm | ~4,500 | ~12,800 |
 
 Those are estimates for a built-up area. Regions with mostly large rural parcels can use
-25000. Owner names show at half the number (1:5,000 by default), where they have room.
+25000. Owner names show at a third of the number (1:5,000 by default), where they have room.
 
-Users can change the threshold on their own device in the plugin pane ("Use current zoom",
-"Reset").
+The scale is the real one, from the camera down to the ground. ATAK's own map scale is measured
+from sea level, so over high ground the two differ: at 1,100 m elevation, on a phone held
+sideways, ATAK reports about 1:28,000 when the map is really at 1:15,000.
+
+The threshold is part of the plugin. Users can't change it on their device.
 
 ## fields
 

@@ -57,8 +57,9 @@ also test tak.gov's signed APK before you hand it out.
 - Layer: Overlay Manager has one "… Parcels" row. Switching it off removes the parcels, and it
   stays off after an ATAK restart. Repeat this on tak.gov's signed APK: developer ATAK is not
   obfuscated, so it cannot show a toggle that breaks in release builds.
-- Zoom: parcels appear past the threshold shown in the plugin pane and disappear when zoomed
-  out. "Use current zoom" and "Reset" change it. Owner names appear closer in.
+- Zoom: parcels appear on their own when zoomed in past the region's threshold (1:15,000 by
+  default) and disappear when zoomed out. Owner names appear closer in. Check this in the
+  region itself, not somewhere at another elevation, in portrait and in landscape.
 - Pan and follow-me: parcels load as the map moves, without flicker, and the map never stops
   under your finger. Tilt the map (3D) and check that it stays responsive.
 - 3D buildings (if your maps have them): outlines and owner names stay visible in front of the

@@ -5,8 +5,6 @@
     <string name="app_desc">Displays Sullivan County, NY property parcels (boundary lines and owner/tax details) on the ATAK map</string>
     <string name="clear_search">Clear search and highlight</string>
     <string name="layer_heading">Parcel Layer</string>
-    <string name="threshold_set">Use current zoom</string>
-    <string name="threshold_reset">Reset</string>
     <string name="loading">Loading parcels…</string>
     <string name="error_loading">Error loading parcels</string>
     <string name="btn_view_record">View Full Property Record</string>

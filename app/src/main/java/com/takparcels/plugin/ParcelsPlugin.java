@@ -91,8 +91,6 @@ public class ParcelsPlugin implements IPlugin {
     private Button btnSearch;
     private Button btnClearSearch;
     private TextView txtLayerStatus;
-    private TextView txtThreshold;
-    private Button btnThresholdReset;
 
     private final List<ParcelRecord> searchResults = new ArrayList<>();
 
@@ -329,8 +327,6 @@ public class ParcelsPlugin implements IPlugin {
         if (subtitle != null) subtitle.setText(cfg != null ? cfg.subtitle : "");
         btnClearSearch = layout.findViewById(R.id.btn_clear_search);
         txtLayerStatus = layout.findViewById(R.id.txt_layer_status);
-        txtThreshold = layout.findViewById(R.id.txt_threshold);
-        btnThresholdReset = layout.findViewById(R.id.btn_threshold_reset);
 
         btnSearch.setOnClickListener(v -> runSearch());
 
@@ -376,10 +372,6 @@ public class ParcelsPlugin implements IPlugin {
             @Override public void afterTextChanged(Editable s) { refreshClearButton(); }
         });
         btnClearSearch.setOnClickListener(v -> clearSearch());
-        layout.findViewById(R.id.btn_threshold_set).setOnClickListener(v -> useCurrentZoom());
-        btnThresholdReset.setOnClickListener(v -> {
-            if (layer != null) layer.resetThreshold();
-        });
         if (cfg != null) editSearch.setHint("Search owner, address, or " + cfg.label("id"));
         setStatus(idleStatus());
     }
@@ -391,28 +383,11 @@ public class ParcelsPlugin implements IPlugin {
 
     // ---- Parcel layer (switched on and off in Overlay Manager) ------------------------------
 
-    /** Shows what the layer is doing and its zoom threshold. */
+    /** Shows what the layer is doing. */
     private void refreshLayerInfo() {
         if (txtLayerStatus == null) return;
-        boolean ready = layer != null;
-        txtLayerStatus.setText(ready ? layer.status()
+        txtLayerStatus.setText(layer != null ? layer.status()
                 : configError != null ? configError : "The parcel layer is not running.");
-        txtThreshold.setText(ready
-                ? "Show when closer than " + ParcelLayer.formatScale(layer.threshold()) : "");
-        btnThresholdReset.setVisibility(
-                ready && layer.hasCustomThreshold() ? View.VISIBLE : View.GONE);
-    }
-
-    private void useCurrentZoom() {
-        if (layer == null || layer.useCurrentZoom()) return;
-        toast("Zoomed out too far. The limit is "
-                + ParcelLayer.formatScale(RegionConfig.MAX_LAYER_SCALE) + ".");
-    }
-
-    private void toast(String s) {
-        MapView mv = MapView.getMapView();
-        if (mv == null) return;
-        android.widget.Toast.makeText(mv.getContext(), s, android.widget.Toast.LENGTH_LONG).show();
     }
 
     /** True (and explains in the status line) when the plugin cannot query. */
@@ -776,7 +751,7 @@ public class ParcelsPlugin implements IPlugin {
             center = new GeoPoint(c[0], c[1]);
         }
         if (zoomIn && layer != null && !layer.isZoomedIn()) {
-            mapView.getMapController().panZoomTo(center, layer.visibleScale(), true);
+            layer.zoomTo(center.getLatitude(), center.getLongitude());
         } else {
             mapView.getMapController().panTo(center, true);
         }

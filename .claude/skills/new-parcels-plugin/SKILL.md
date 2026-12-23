@@ -71,7 +71,7 @@ values**, not the names:
   attribute that joins it to the parcel.
 - `recordUrl`: if the assessor has a public record page, find its URL pattern and test
   one with a real parcel. It must be https.
-- `layer.minScale`: how far in users zoom before parcels show. The default 10000 (1:10,000)
+- `layer.minScale`: how far in users zoom before parcels show. The default 15000 (1:15,000)
   suits towns and suburbs. Suggest 25000 for mostly rural regions with large parcels, and
   warn that more parcels load at once.
 - If the service is republished yearly under new names, set up `discovery`.

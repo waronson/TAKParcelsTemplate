@@ -51,9 +51,9 @@ public final class RegionConfig {
 
     // ---- map layer ----
     /** Allowed range for the layer threshold, as scale denominators. */
-    public static final int MIN_LAYER_SCALE = 500, MAX_LAYER_SCALE = 50000;
-    /** 1:10,000: a quarter-acre lot is about 3 mm wide, and a phone shows several hundred. */
-    public static final int DEFAULT_LAYER_SCALE = 10000;
+    private static final int MIN_LAYER_SCALE = 500, MAX_LAYER_SCALE = 50000;
+    /** 1:15,000: a quarter-acre lot is about 2 mm wide, and a phone shows 1,000 to 2,000. */
+    private static final int DEFAULT_LAYER_SCALE = 15000;
     public final int layerMinScale;          // parcels show when zoomed in past 1:layerMinScale
 
     // ---- fields / display ----
@@ -367,7 +367,7 @@ public final class RegionConfig {
 
     // ---- helpers -----------------------------------------------------------------------------
 
-    public static int clampScale(int denominator) {
+    private static int clampScale(int denominator) {
         return Math.max(MIN_LAYER_SCALE, Math.min(MAX_LAYER_SCALE, denominator));
     }
 

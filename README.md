@@ -20,8 +20,8 @@ The search picture is from an earlier version; the Load and Clear buttons are no
 ## Using the plugin
 
 Switch the parcel layer on and off in ATAK's **Overlay Manager** (it starts on). Parcels show
-when the map is zoomed in past 1:10,000. Set another default for your region with
-[`layer.minScale`](docs/REGION_CONFIG.md#layer), or change it on one device in the plugin pane.
+when the map is zoomed in past 1:15,000. A region can be built with another value, see
+[`layer.minScale`](docs/REGION_CONFIG.md#layer).
 
 ## Data you can use
 

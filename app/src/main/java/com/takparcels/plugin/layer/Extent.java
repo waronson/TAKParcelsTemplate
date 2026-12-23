@@ -3,7 +3,7 @@ package com.takparcels.plugin.layer;
 /** A lat/lng box (WGS84 degrees). Plain math with no Android or ATAK types. */
 public final class Extent {
 
-    private static final double METERS_PER_DEGREE = 111320.0;
+    static final double METERS_PER_DEGREE = 111320.0;
 
     public final double north, south, east, west;
 

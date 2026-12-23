@@ -7,10 +7,9 @@ PURPOSE AND CAPABILITIES
 {{APP_NAME}} adds a layer of {{REGION}} property parcels to the ATAK map: parcel boundary
 lines and a center dot for each parcel, with the owner's name when zoomed in closer. The
 layer is switched on and off in Overlay Manager. Parcels show when the map is zoomed in
-past 1:{{MIN_SCALE}}, which can be changed in the plugin pane. Tapping anywhere inside a
-parcel opens its details (owner, property location, mailing address, acreage, assessed and
-market value, land use and parcel number, as available in the region's data). A
-region-wide search finds parcels by owner name, address or parcel number, best matches
+past 1:{{MIN_SCALE}}. Tapping anywhere inside a parcel opens its details (owner, property
+location, mailing address, acreage, assessed and market value, land use and parcel
+number, as available in the region's data). A region-wide search finds parcels by owner name, address or parcel number, best matches
 first, and goes to the selected parcel.
 
 Parcels can be shared to other TAK users through ATAK's send dialog (direct to a contact

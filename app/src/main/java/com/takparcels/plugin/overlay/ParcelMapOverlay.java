@@ -107,7 +107,7 @@ public class ParcelMapOverlay {
 
     // Shared
     private volatile int generation;   // bumped to make parcels in preparation stale
-    private volatile double labelResolution = Marker.DEFAULT_MAX_LABEL_RENDER_RESOLUTION;
+    private volatile boolean names;    // owner names in the layer; the selected one always shows
     private volatile boolean disposed;
     private GLMapView glMap;           // null: not ready, so markers show the names themselves
 
@@ -183,16 +183,18 @@ public class ParcelMapOverlay {
         });
     }
 
-    /** Owner names show when the map is closer than this many meters per pixel. */
-    public void setLabelResolution(double metersPerPixel) {
-        if (!(metersPerPixel > 0) || metersPerPixel == labelResolution) return;
-        labelResolution = metersPerPixel;
+    /** Shows or hides the owner names in the layer. */
+    public void showNames(boolean show) {
+        if (show == names) return;
+        names = show;
         onWorker(this::refreshLabels);
-        for (Drawn d : drawn.values()) {
-            if (d.dot != null && d.label == null) {
-                d.dot.setMetaDouble("maxLabelRenderResolution", metersPerPixel);
-            }
+        for (Drawn d : wanted.values()) {
+            if (d.dot != null && d.label == null) d.dot.setTextRenderFlag(markerText(show));
         }
+    }
+
+    private static int markerText(boolean show) {
+        return show ? Marker.TEXT_STATE_ALWAYS_SHOW : Marker.TEXT_STATE_NEVER_SHOW;
     }
 
     /** Works out what to add and remove, and starts doing it. */
@@ -296,14 +298,14 @@ public class ParcelMapOverlay {
         if (labels == null) labels = new OwnerLabels(gl.getLabelManager());
         String skip = preparedSelectionKey();
         Map<String, OwnerLabels.Label> show = new HashMap<>();
-        for (Map.Entry<String, Drawn> e : prepared.entrySet()) {
+        if (names) for (Map.Entry<String, Drawn> e : prepared.entrySet()) {
             OwnerLabels.Label l = e.getValue().label;
             if (l != null && !e.getKey().equals(skip)) show.put(e.getKey(), l);
         }
         if (skip != null && preparedSelection.label != null) {
             show.put(SELECTED_PREFIX + skip, preparedSelection.label);
         }
-        labels.show(show, labelResolution);
+        labels.show(show);
         gl.requestRefresh();
     }
 
@@ -391,14 +393,11 @@ public class ParcelMapOverlay {
             dot.setMetaInteger("color", DOT_COLOR);
             if (glMap() != null) {
                 dot.setTextRenderFlag(Marker.TEXT_STATE_NEVER_SHOW);
-                d.label = new OwnerLabels.Label(name, c[0], c[1], highlight,
+                d.label = new OwnerLabels.Label(name, c[0], c[1],
                         new MapTextFormat(dot.getLabelTypeface(), dot.getLabelTextSize()),
                         dot.getTextColor());
-            } else if (highlight) {
-                dot.setTextRenderFlag(Marker.TEXT_STATE_ALWAYS_SHOW);
             } else {
-                dot.setTextRenderFlag(Marker.TEXT_STATE_DEFAULT);
-                dot.setMetaDouble("maxLabelRenderResolution", labelResolution);
+                dot.setTextRenderFlag(markerText(highlight || names));
             }
             finish(d, dot, remarks);
             d.dot = dot;

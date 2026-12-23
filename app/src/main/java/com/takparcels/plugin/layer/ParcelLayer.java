@@ -13,6 +13,8 @@ import com.atakmap.android.maps.MapView;
 import com.atakmap.coremap.maps.coords.GeoPoint;
 import com.atakmap.coremap.maps.coords.GeoPointMetaData;
 import com.atakmap.map.AtakMapView;
+import com.atakmap.map.MapSceneModel;
+import com.atakmap.map.elevation.ElevationManager;
 
 import com.takparcels.plugin.config.RegionConfig;
 import com.takparcels.plugin.data.ParcelSource;
@@ -27,13 +29,16 @@ import java.util.concurrent.Executors;
  * the threshold scale, it keeps the parcels around the current view loaded; otherwise it draws
  * nothing and queries nothing.
  *
+ * The zoom is measured from the ground up. ATAK's own map scale is measured from sea level: over
+ * high ground it stays small however close the map is, and may never reach the threshold.
+ *
  * All state is touched on the UI thread only. Finding the area on screen and querying it run on
  * background threads, and a result is dropped if the layer was switched off, zoomed out or moved
  * on in the meantime.
  */
 public class ParcelLayer {
 
-    /** Told when {@link #status()} or {@link #threshold()} changes. Called on the UI thread. */
+    /** Told when {@link #status()} changes. Called on the UI thread. */
     public interface Listener {
         void onLayerChanged();
     }
@@ -41,7 +46,6 @@ public class ParcelLayer {
     private static final String TAG = "ParcelLayer";
 
     private static final String KEY_VISIBLE = "layer_visible";
-    private static final String KEY_THRESHOLD = "layer_min_scale";
 
     /** Load once the map has been still for this long... */
     private static final long SETTLE_MS = 300;
@@ -53,9 +57,12 @@ public class ParcelLayer {
     private static final double REACH = 1.5;
     /** Zooming to the threshold exactly could round to just outside it, so go 10% closer. */
     private static final double ZOOM_MARGIN = 0.9;
+    /** Owner names need more room than outlines: they show at a third of the scale (1:5,000). */
+    private static final double NAMES = 3;
 
     private final MapView mapView;
     private final RegionConfig cfg;
+    private final int threshold;        // scale denominator: 15000 means 1:15,000
     private final ParcelSource source;
     private final ParcelMapOverlay overlay;
     private final Listener listener;
@@ -69,7 +76,7 @@ public class ParcelLayer {
     private boolean started;
     private boolean sourceReady;
     private volatile boolean on;
-    private int threshold;              // scale denominator: 10000 means 1:10,000
+    private boolean zoomedIn;           // as of the last look at the map
     private String status = "";
 
     private Extent loaded;              // what is drawn now, or null
@@ -105,7 +112,7 @@ public class ParcelLayer {
         prefs = mapView.getContext().getSharedPreferences("takparcels." + cfg.id,
                 Context.MODE_PRIVATE);
         on = prefs.getBoolean(KEY_VISIBLE, true);
-        threshold = RegionConfig.clampScale(prefs.getInt(KEY_THRESHOLD, cfg.layerMinScale));
+        threshold = cfg.layerMinScale;
         row = new ParcelsMapOverlayRow("takparcels." + cfg.id, cfg.shortName + " Parcels", icon,
                 new ParcelsMapOverlayRow.Toggle() {
                     @Override
@@ -135,7 +142,6 @@ public class ParcelLayer {
     /** Adds the layer to Overlay Manager. Nothing loads until {@link #onSourceReady()}. */
     public void start() {
         started = true;
-        applyLabelScale();
         mapView.getMapOverlayManager().addOverlay(row);
         mapView.addOnMapMovedListener(moveListener);
         refresh();
@@ -171,60 +177,55 @@ public class ParcelLayer {
         refresh();
     }
 
-    /** Scale denominator past which parcels show, e.g. 10000 for 1:10,000. */
-    public int threshold() {
-        return threshold;
-    }
-
-    /** True when this device overrides the region's default threshold. */
-    public boolean hasCustomThreshold() {
-        return prefs.contains(KEY_THRESHOLD);
-    }
-
-    /**
-     * Makes the current zoom the threshold.
-     *
-     * @return false when the map is zoomed out too far for that (nothing changes)
-     */
-    public boolean useCurrentZoom() {
-        double scale = mapView.getMapScale();
-        if (!(scale > 0)) return false;
-        // Round up, so parcels show at exactly this zoom.
-        double denominator = Math.ceil(1 / scale / 100) * 100;
-        if (denominator > RegionConfig.MAX_LAYER_SCALE) return false;
-        setThreshold(RegionConfig.clampScale((int) denominator), true);
-        return true;
-    }
-
-    /** Goes back to the region's default threshold. */
-    public void resetThreshold() {
-        setThreshold(cfg.layerMinScale, false);
-    }
-
-    private void setThreshold(int value, boolean custom) {
-        if (custom) prefs.edit().putInt(KEY_THRESHOLD, value).apply();
-        else prefs.edit().remove(KEY_THRESHOLD).apply();
-        threshold = value;
-        applyLabelScale();
-        refresh();
-        listener.onLayerChanged();
-    }
-
-    /** Owner names need more room than outlines, so they show at half the threshold (1:5,000). */
-    private void applyLabelScale() {
-        overlay.setLabelResolution(mapView.getMapResolution(2.0 / threshold));
-    }
-
     // ---- zoom --------------------------------------------------------------------------------
 
-    /** True when zoomed in far enough. False too while ATAK has no scale yet (NaN). */
+    /** True when the map was close enough to show parcels when it last stood still. */
     public boolean isZoomedIn() {
-        return mapView.getMapScale() >= 1.0 / threshold;
+        return zoomedIn;
     }
 
-    /** Map scale just inside the threshold, for "zoom to parcel". */
-    public double visibleScale() {
-        return 1.0 / (threshold * ZOOM_MARGIN);
+    /** Goes to this place, just close enough for parcels to show. */
+    public void zoomTo(double lat, double lng) {
+        double elevation = elevation(lat, lng);
+        MapSceneModel scene = mapView.getSceneModel();
+        double resolution = resolutionAt(threshold) * ZOOM_MARGIN;
+        // ATAK counts the height of the ground as part of the distance to the map.
+        if (scene.camera.perspective) {
+            resolution += Math.abs(elevation) * pixelAngle(scene);
+        }
+        mapView.getMapController().panZoomTo(new GeoPoint(lat, lng, elevation),
+                mapView.mapResolutionAsMapScale(resolution), true);
+    }
+
+    /** Height of the ground in meters; 0 where ATAK has no elevation data and draws it flat. */
+    private static double elevation(double lat, double lng) {
+        double e = ElevationManager.getElevation(lat, lng, null);
+        return Double.isNaN(e) ? 0 : e;
+    }
+
+    /** Meters per pixel at 1:denominator on this screen. */
+    private double resolutionAt(double denominator) {
+        return mapView.getMapResolution(1 / denominator);
+    }
+
+    /** Size of a pixel at 1 m from the camera, in meters. */
+    private static double pixelAngle(MapSceneModel scene) {
+        return 2 * Math.tan(Math.toRadians(scene.camera.fov / 2)) / scene.height;
+    }
+
+    /** Meters per pixel on the ground at this place, seen from where the camera is. */
+    private static double groundResolution(MapSceneModel scene, GeoPoint ground) {
+        if (!scene.camera.perspective) return scene.gsd;
+        GeoPoint camera = scene.mapProjection.inverse(scene.camera.location, null);
+        double north = (camera.getLatitude() - ground.getLatitude()) * Extent.METERS_PER_DEGREE;
+        double east = Math.IEEEremainder(camera.getLongitude() - ground.getLongitude(), 360)
+                * Extent.METERS_PER_DEGREE * Math.cos(Math.toRadians(ground.getLatitude()));
+        double elevation = ground.getAltitude();
+        if (Double.isNaN(elevation)) {
+            elevation = elevation(ground.getLatitude(), ground.getLongitude());
+        }
+        double up = camera.getAltitude() - elevation;
+        return Math.sqrt(north * north + east * east + up * up) * pixelAngle(scene);
     }
 
     public static String formatScale(int denominator) {
@@ -259,35 +260,37 @@ public class ParcelLayer {
             unload();
             setStatus("The parcel layer is off. Turn on “" + row.getName()
                     + "” in Overlay Manager to see parcels.");
-            return;
-        }
-        if (!isZoomedIn()) {
-            unload();
-            setStatus("Zoom in past " + formatScale(threshold) + " to see parcels.");
-            return;
-        }
-        if (!sourceReady) {
-            setStatus("Preparing parcel data…");
-            return;
         }
         final int w = mapView.getWidth(), h = mapView.getHeight();
-        final double resolution = mapView.getMapResolution();
         final int search = ++locating;
-        // Each corner is a ray cast against the terrain, too slow for the UI thread.
+        // Looking up the ground is a ray cast against the terrain, too slow for the UI thread.
         locator.execute(() -> {
-            final Extent view = currentView(w, h, resolution);
+            final View view = look(w, h);
             main.post(() -> {
-                if (search == locating) loadFor(view);
+                if (search == locating) show(view);
             });
         });
     }
 
-    /** Loads the parcels for this view, unless they are there or on their way. */
-    private void loadFor(final Extent view) {
-        if (view == null) {
-            setStatus("Loading parcels…");
+    /** Shows what belongs in this view. Null when the map is not ready or shows only sky. */
+    private void show(View view) {
+        zoomedIn = view != null && view.resolution <= resolutionAt(threshold);
+        if (!on) return;
+        if (!zoomedIn) {
+            unload();
+            setStatus("Zoom in past " + formatScale(threshold) + " to see parcels.");
             return;
         }
+        overlay.showNames(view.resolution <= resolutionAt(threshold / NAMES));
+        if (!sourceReady) {
+            setStatus("Preparing parcel data…");
+            return;
+        }
+        loadFor(view.extent);
+    }
+
+    /** Loads the parcels for this view, unless they are there or on their way. */
+    private void loadFor(final Extent view) {
         if (pending != null) {
             if (pending.contains(view)) return;          // already on its way
         } else if (loaded != null && loaded.contains(view)
@@ -347,7 +350,6 @@ public class ParcelLayer {
         loaded = area;
         loadedAll = !r.truncated;
         lastView = view;
-        applyLabelScale();
         overlay.setParcels(r.parcels);
         String from = " · " + source.describe();
         if (r.parcels.isEmpty()) {
@@ -370,23 +372,39 @@ public class ParcelLayer {
         overlay.clearParcels();
     }
 
-    /**
-     * The area on screen, limited in reach when the map is tilted; null if not known yet.
-     * Background thread.
-     */
-    private Extent currentView(int w, int h, double resolution) {
-        if (w <= 0 || h <= 0 || !(resolution > 0)) return null;
-        double[] center = ground(w / 2f, h / 2f);
-        if (center == null) return null;
-        double[][] corners = {ground(0, 0), ground(w, 0), ground(w, h), ground(0, h)};
-        return Extent.ofView(center[0], center[1], corners,
-                REACH * resolution * Math.hypot(w, h) / 2);
+    /** What the map shows. */
+    private static final class View {
+        final double resolution;   // meters per pixel on the ground, at the center
+        final Extent extent;       // limited in reach when the map is tilted
+
+        View(double resolution, Extent extent) {
+            this.resolution = resolution;
+            this.extent = extent;
+        }
     }
 
-    /** {lat, lng} of the ground at a screen position, or null when that is sky. */
-    private double[] ground(float x, float y) {
+    /** Null when the map is not ready or its center is sky. Background thread. */
+    private View look(int w, int h) {
+        if (w <= 0 || h <= 0) return null;
+        MapSceneModel scene = mapView.getSceneModel();
+        GeoPoint center = ground(w / 2f, h / 2f);
+        if (scene == null || center == null) return null;
+        double resolution = groundResolution(scene, center);
+        if (!(resolution > 0)) return null;
+        double[][] corners = {latLng(ground(0, 0)), latLng(ground(w, 0)),
+                latLng(ground(w, h)), latLng(ground(0, h))};
+        return new View(resolution, Extent.ofView(center.getLatitude(), center.getLongitude(),
+                corners, REACH * resolution * Math.hypot(w, h) / 2));
+    }
+
+    /** The ground at a screen position, or null when that is sky. */
+    private GeoPoint ground(float x, float y) {
         GeoPointMetaData m = mapView.inverse(new PointF(x, y), AtakMapView.InverseMode.RayCast);
         GeoPoint p = m != null ? m.get() : null;
-        return p != null && p.isValid() ? new double[]{p.getLatitude(), p.getLongitude()} : null;
+        return p != null && p.isValid() ? p : null;
+    }
+
+    private static double[] latLng(GeoPoint p) {
+        return p != null ? new double[]{p.getLatitude(), p.getLongitude()} : null;
     }
 }
