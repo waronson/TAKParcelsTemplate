@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """
-Build an offline parcels plugin for one Texas county, from the state's parcel service to the APK.
+Build an offline parcels plugin for one Texas county, from the state's parcel data to the APK.
 
-  python tools/build_texas_county.py 48453                  # Travis County (453 works too)
-  python tools/build_texas_county.py 48453 --replace --plugin-version 1.1     # later data refresh
-  python tools/build_texas_county.py 48453 --reuse-data     # build again without downloading
+  python tools/build_texas_county.py 48453 --source travis.zip     # Travis County (453 works too)
+  python tools/build_texas_county.py 48453 --source travis.zip --replace --plugin-version 1.1
+  python tools/build_texas_county.py 48453 --reuse-data --replace  # build again from the last data
 
-The county code is the county's FIPS code. Steps:
-  1. find the ATAK SDK, Android SDK and JDK (before downloading anything)
-  2. ask the service (source.arcgis.url in regions/texas.json) for the county's name and count
-  3. write a config for the county and check it against the service
-  4. download the county's parcels into an offline database
+The county code is the county's FIPS code. --source is the county's land parcels download from
+TxGIO (https://geographic.texas.gov/stratmap/land-parcels.html): the .zip as it is, a folder, a
+.shp or a .gdb. Geodatabases, and shapefiles in unusual coordinate systems, need GDAL. Without
+--source the parcels come from the state's ArcGIS service, which works only while that service
+allows data queries.
+
+Steps:
+  1. find the ATAK SDK, Android SDK and JDK (before reading anything)
+  2. check the source: the file, or the service (source.arcgis.url in regions/texas.json)
+  3. write a config for the county
+  4. turn the county's parcels into an offline database
   5. generate the plugin project (../<County>Parcels) with the database inside
   6. build the APK, and check that the database in it is complete
 
@@ -99,8 +105,11 @@ def parse_args():
     g.add_argument("--android-sdk", help="Android SDK folder")
     g.add_argument("--java-home", help=f"JDK {JDK_RANGE[0]} to {JDK_RANGE[1]}")
     g = ap.add_argument_group("data")
-    g.add_argument("--reuse-data", action="store_true",
-                   help="use the database from the last run; the service is not contacted")
+    one = g.add_mutually_exclusive_group()
+    one.add_argument("--source", metavar="FILE", help="the county's parcels: .zip, folder, .shp, .gdb, "
+                     ".geojson...; the service is not contacted")
+    one.add_argument("--reuse-data", action="store_true",
+                     help="use the database from the last run; the service is not contacted")
     g.add_argument("--max-mb", type=float, default=200, help="stop if the database is bigger (default 200)")
     g.add_argument("--service-url", help="another layer with the same fields (for testing)")
     return ap.parse_args()
@@ -197,7 +206,7 @@ def find_java(given):
     return max(good)[1]
 
 
-# ---- steps 2-4: the parcel service ----------------------------------------------------------
+# ---- steps 2-4: the parcels ------------------------------------------------------------------
 
 def ask(url, params, tries=4):
     full = url + "?" + urllib.parse.urlencode(params)
@@ -213,6 +222,38 @@ def ask(url, params, tries=4):
             if attempt == tries - 1:
                 die(f"the parcel service did not answer: {e}\n  {full}")
             time.sleep(2 * (attempt + 1))
+
+
+def check_queries_allowed(url):
+    """ArcGIS map services answer /query only with the Data capability; "Query" means identify."""
+    caps = ask(url, {"f": "json"}).get("capabilities")
+    need = "Data" if re.search(r"/MapServer/\d+$", url) else "Query"
+    if caps is not None and need not in [c.strip() for c in caps.split(",")]:
+        die(f"this service does not allow data queries (it offers \"{caps}\", without \"{need}\"), so parcels "
+            f"cannot be downloaded from it:\n  {url}\nDownload the county from "
+            "https://geographic.texas.gov/stratmap/land-parcels.html and pass the file with --source.")
+
+
+def check_file_data(path, source, code):
+    """Stops unless the parcels read from a file are this county's. Returns the county's name, if given."""
+    db = sqlite3.connect(path)
+    try:
+        ids = db.execute("SELECT COUNT(pid) FROM parcels").fetchone()[0]
+        zones = dict(db.execute("SELECT zone, COUNT(*) FROM parcels GROUP BY zone"))
+        names = {json.loads(a).get("county") for (a,) in db.execute("SELECT attrs FROM parcels")}
+    finally:
+        db.close()
+    if not ids:
+        die(f"no parcel in {source} has an id, so its fields are not the ones in regions/texas.json. List them with:\n"
+            f"  python tools/import_parcels.py --inspect \"{source}\"")
+    other = [f"{z} ({n:,})" for z, n in sorted(zones.items(), key=lambda x: -x[1]) if z and z != code]
+    if other:
+        die(f"{source} has parcels of other counties than {code}: {', '.join(other[:5])}"
+            + (f" and {len(other) - 5} more" if len(other) > 5 else ""))
+    if code not in zones:
+        print(f"  warning: the file has no county codes, so check yourself that it is county {code}")
+    names = sorted({tidy_county(str(n)) for n in names if n and str(n).strip()})
+    return names[0] if len(names) == 1 else None
 
 
 def tidy_county(name):
@@ -363,48 +404,68 @@ def main():
     cfg_path = os.path.join(work, f"tx-{code}.json")
     data = os.path.join(work, f"tx-{code}.sqlite")
 
+    def project_folder(name):
+        plugin = a.plugin_name or "".join(re.findall(r"[A-Za-z0-9]+", name)) + "Parcels"
+        out = os.path.abspath(a.out or os.path.join(os.path.dirname(ROOT), plugin))
+        check_project(out, f"tx-{code}", a.replace, a.plugin_version)
+        return plugin, out
+
+    name, expected = a.county_name, None
     if a.reuse_data:
         step(2, f"Using the database from the last run for {code}")
         if not (os.path.isfile(data) and os.path.isfile(cfg_path)):
-            die(f"there is no finished download in {work}. Run without --reuse-data.")
+            die(f"there is no finished database in {work}. Run without --reuse-data.")
         with open(cfg_path, encoding="utf-8") as f:
             last = json.load(f)
-        name = a.county_name or last["shortName"][:-len(" County")]
+        name = name or last["shortName"][:-len(" County")]
         url = a.service_url or last["source"]["arcgis"]["url"]
+    elif a.source:
+        step(2, f"Using {a.source}")
+        if not os.path.exists(a.source):
+            die(f"{a.source} does not exist")
     else:
         step(2, f"Asking the service about county {code}")
+        check_queries_allowed(url)
         expected = ask(url + "/query", {"where": where, "returnCountOnly": "true", "f": "json"}).get("count")
         if not expected:
             die(f"the service has no parcels for county {code}")
-        name = a.county_name or county_name(url, where)
+        name = name or county_name(url, where)
         print(f"  {name} County: {expected:,} parcels")
         if expected * KB_PER_PARCEL / 1000 > a.max_mb:
             print(f"  warning: that may come to more than {a.max_mb:g} MB (a rough guess). The build stops "
                   "after the download if it does.")
-
-    plugin = a.plugin_name or "".join(re.findall(r"[A-Za-z0-9]+", name)) + "Parcels"
-    out = os.path.abspath(a.out or os.path.join(os.path.dirname(ROOT), plugin))
-    check_project(out, f"tx-{code}", a.replace, a.plugin_version)
+    if name:
+        plugin, out = project_folder(name)
 
     step(3, "Writing the county's config")
     os.makedirs(work, exist_ok=True)
-    cfg = county_config(base, code, name, url, where)
-    # Kept under a temporary name until the download is done, so --reuse-data never mixes runs.
-    new_cfg = cfg_path if a.reuse_data else cfg_path + ".new"
-    with open(new_cfg, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    run_tool("new_region.py", "--check", new_cfg, *(["--offline"] if a.reuse_data else []),
+
+    # New files get temporary names until they are complete, so --reuse-data never mixes runs.
+    def write_config(path, county):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(county_config(base, code, county, url, where), f, indent=2, ensure_ascii=False)
+            f.write("\n")
+    new_cfg, new_data = (cfg_path, data) if a.reuse_data else (cfg_path + ".new", data + ".new")
+    write_config(new_cfg, name or code)
+    run_tool("new_region.py", "--check", new_cfg, *([] if expected else ["--offline"]),
              fail="the config does not fit the service (above); fix regions/texas.json")
 
     if a.reuse_data:
-        step(4, "Skipping the download")
+        step(4, "Keeping the database")
     else:
-        step(4, "Downloading the parcels")
-        run_tool("import_parcels.py", "--config", new_cfg, url, "-o", data,
-                 fail="the download failed (above). Nothing was built; run the script again.")
+        step(4, "Reading the parcels from the file" if a.source else "Downloading the parcels")
+        run_tool("import_parcels.py", "--config", new_cfg, a.source or url, "-o", new_data,
+                 fail="the parcels could not be read (above). Nothing was built.")
+        if a.source:
+            found = check_file_data(new_data, a.source, code)
+            if not name:
+                name = found or die("the file does not give one name for the county; pass --county-name")
+                plugin, out = project_folder(name)
+                write_config(new_cfg, name)
+            print(f"  {name} County")
+        os.replace(new_data, data)
         os.replace(new_cfg, cfg_path)
-        missing = expected - parcel_count(data)
+        missing = (expected or 0) - parcel_count(data)
         if missing > 0:
             print(f"  note: {missing:,} of {expected:,} records have no usable outline and were left out")
     size = os.path.getsize(data) / 1e6

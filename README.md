@@ -61,7 +61,7 @@ cd ../OrangeParcels && ./gradlew assembleCivDebug
 tools/make_takgov_zip.sh . --atak 5.9.0 --verify-build /path/to/ATAK-CIV-5.9.0.x-SDK
 ```
 
-The tools need only Python 3, plus GDAL (`ogr2ogr`) for shapefiles, geodatabases and
+The tools need only Python 3, plus GDAL (`ogr2ogr`) for geodatabases, some shapefiles and
 GeoPackages.
 
 ### With Claude Code

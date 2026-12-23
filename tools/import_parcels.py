@@ -5,10 +5,12 @@ Build the plugin's offline parcel file (SQLite) from whatever parcel data you ha
 Reads, with no extra software:
   * GeoJSON (.geojson / .json, WGS84)              * KML / KMZ (attributes in ExtendedData)
   * An ArcGIS FeatureServer/MapServer layer URL (downloads every parcel, page by page)
-Reads anything else GDAL can open (shapefile .shp or .zip, file geodatabase .gdb,
+  * Shapefile (.shp, or a .zip or folder with one inside) in WGS84, NAD83 or Web Mercator
+Reads anything else GDAL can open (other shapefiles, file geodatabase .gdb or a .zip of one,
 GeoPackage .gpkg, MapInfo, CSV with WKT, ...) when `ogr2ogr` is installed
 (macOS: brew install gdal; Debian/Ubuntu: apt install gdal-bin; Windows: OSGeo4W or QGIS).
-Every input is reprojected to WGS84.
+Every input is reprojected to WGS84. A file's field names match the config's in any upper/lower
+case, and also when a shapefile has cut them to 10 characters.
 
 Examples:
   # look at the fields first
@@ -34,6 +36,7 @@ Output schema (version 1), read by SqliteParcelSource.java:
 
 import argparse
 import datetime
+import glob
 import json
 import os
 import shutil
@@ -46,6 +49,8 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
+
+from shapefile_reader import layer_inside, read_shapefile
 
 LOGICAL = ["id", "zone", "owner", "siteAddress", "mailAddress", "mailCity", "mailZip", "acres",
            "assessedValue", "marketValue", "landUse", "school", "municipality"]
@@ -193,8 +198,25 @@ def read_arcgis(url, where="1=1"):
     print(file=sys.stderr)
 
 
-def read_with_gdal(path, layer=None):
+def find_ogr2ogr():
+    """ogr2ogr and the environment to run it in. QGIS and OSGeo4W on Windows are not on PATH."""
     exe = shutil.which("ogr2ogr")
+    if exe:
+        return exe, None
+    pf = os.environ.get("ProgramFiles", "C:/Program Files")
+    for exe in sorted(glob.glob(pf + "/QGIS*/bin/ogr2ogr.exe"), reverse=True) + glob.glob("C:/OSGeo4W*/bin/ogr2ogr.exe"):
+        env, top = dict(os.environ), os.path.dirname(os.path.dirname(exe))
+        for names, places in ((("PROJ_LIB", "PROJ_DATA"), ("share/proj",)),
+                              (("GDAL_DATA",), ("apps/gdal/share/gdal", "share/gdal"))):
+            folder = next((os.path.join(top, p) for p in places if os.path.isdir(os.path.join(top, p))), None)
+            for n in names if folder else ():
+                env.setdefault(n, folder)
+        return exe, env
+    return None, None
+
+
+def read_with_gdal(path, layer=None, member=None):
+    exe, env = find_ogr2ogr()
     if not exe:
         sys.exit(f"{path}: this format needs GDAL's ogr2ogr (macOS: brew install gdal; "
                  "Debian/Ubuntu: apt install gdal-bin; Windows: OSGeo4W or QGIS). "
@@ -203,13 +225,13 @@ def read_with_gdal(path, layer=None):
     out = os.path.join(tmp, "out.geojsonl")
     src = path
     if path.lower().endswith(".zip"):
-        src = "/vsizip/" + os.path.abspath(path)
+        src = "/vsizip/" + os.path.abspath(path).replace("\\", "/") + ("/" + member if member else "")
     cmd = [exe, "-f", "GeoJSONSeq", "-t_srs", "EPSG:4326", "-nlt", "PROMOTE_TO_MULTI",
            "-lco", "RS=NO", out, src]
     if layer:
         cmd.append(layer)
     print("  " + " ".join(cmd), file=sys.stderr)
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, env=env)
     try:
         yield from read_geojson(out)
     finally:
@@ -224,7 +246,38 @@ def open_source(src, layer=None, where="1=1"):
         return read_geojson(src)
     if low.endswith((".kml", ".kmz")):
         return read_kml(src)
-    return read_with_gdal(src, layer)
+    member = None
+    if low.endswith(".zip"):
+        member = layer_inside(src)
+    elif os.path.isdir(src) and not low.endswith(".gdb"):
+        inner = layer_inside(src)
+        if not inner:
+            sys.exit(f"{src}: no shapefile or geodatabase in this folder")
+        src = os.path.join(src, inner)
+    if (member or src).lower().endswith(".shp") and not layer:
+        features = read_shapefile(src, member)
+        if features is not None:
+            return features
+    return read_with_gdal(src, layer, member)
+
+
+def config_names(features, wanted):
+    """Renames a file's fields to the config's: PROP_ID to prop_id, LGL_AREA_U to lgl_area_unit."""
+    known = {}
+    for props, geom in features:
+        keys = tuple(props)
+        if keys not in known:
+            names = {}
+            for w in sorted(wanted):
+                if w in props:
+                    continue
+                hit = [k for k in keys if k.lower() == w.lower()] or \
+                      [k for k in keys if len(w) > 10 and k.lower() == w.lower()[:10]]
+                if len(hit) == 1 and hit[0] not in wanted and hit[0] not in names:
+                    names[hit[0]] = w
+            known[keys] = names
+        names = known[keys]
+        yield ({names.get(k, k): v for k, v in props.items()} if names else props), geom
 
 
 # ---------------------------------------------------------------------------------------------
@@ -366,7 +419,10 @@ def main():
     for src in a.sources:
         print(f"Reading {src}", file=sys.stderr)
         rows = []
-        for props, geom in open_source(src, a.layer, a.where):
+        features = open_source(src, a.layer, a.where)
+        if not src.startswith(("http://", "https://")):
+            features = config_names(features, keep)
+        for props, geom in features:
             seen_fields.update(props.keys())
             rings = largest_part(geom)
             if not rings:
